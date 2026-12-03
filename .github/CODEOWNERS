@@ -1,0 +1,3 @@
+# The pipeline and the chart change what runs at the edge of prod: both team members own them.
+/.github/ @radov02 @DominikkMaximus
+/helm/ @radov02 @DominikkMaximus

@@ -1,0 +1,13 @@
+# Secrets and local files never go into the repository.
+.env
+.env.*
+!.env.example
+*.env
+*.pem
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
