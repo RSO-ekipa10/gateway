@@ -16,6 +16,24 @@ export interface RouteCase {
 /** The services with a /v1 API; the web UI and the login pages are not among them. */
 export const API_SERVICES = ["markets", "trading", "market-data", "tenants", "payments", "audit"];
 
+/**
+ * Request headers that name a caller. The gateway never sets one (oauth2-proxy only answers 202, 401 or 403, and no
+ * header of its answer is copied onto the request), so no client may set one either: the Middleware strip-identity
+ * deletes them first on every route. Written by hand, as the tests' oracle.
+ */
+export const IDENTITY_HEADERS = [
+  "X-Auth-Request-User",
+  "X-Auth-Request-Email",
+  "X-Auth-Request-Groups",
+  "X-Auth-Request-Preferred-Username",
+  "X-Auth-Request-Access-Token",
+  "X-Forwarded-User",
+  "X-Forwarded-Email",
+  "X-Forwarded-Groups",
+  "X-Forwarded-Preferred-Username",
+  "X-Forwarded-Access-Token",
+];
+
 const MARKET = "/v1/markets/8a3e5d10-4b6c-4f2e-9a71-0c5d3b2e1f48";
 
 /**

@@ -1,14 +1,22 @@
 {{- /*
-Traefik Middlewares: the building blocks first (response headers, one rate limit per entry of .Values.rateLimit, the
-token checks, the deny-all), then one chain per route class. A route rule attaches exactly one chain as an
-ExtensionRef filter. A chain runs its entries in order; the response headers come early, so the 401, 403 and 429
-answers of the entries after them carry the headers too.
+Traefik Middlewares: the building blocks first (identity headers out, response headers, one rate limit per entry of
+.Values.rateLimit, the token checks, the deny-all), then one chain per route class. A route rule attaches exactly one
+chain as an ExtensionRef filter. A chain runs its entries in order. strip-identity comes first on every chain: it
+deletes the request headers that name a caller (a headers Middleware deletes a request header it sets to ""), so a
+client cannot hand a service an identity its token does not give it. The response headers come next, so the 401, 403
+and 429 answers of the later entries carry them too.
 */ -}}
 {{- $fullname := include "gateway.fullname" . -}}
 {{- $labels := include "gateway.labels" . -}}
 {{- $auth := include "gateway.authAddress" . -}}
 {{- $forward := dict "trustForwardHeader" false "authRequestHeaders" (list "Authorization") -}}
+{{- $identity := dict -}}
+{{- range list "User" "Email" "Groups" "Preferred-Username" "Access-Token" }}
+{{- $_ := set $identity (printf "X-Auth-Request-%s" .) "" }}
+{{- $_ := set $identity (printf "X-Forwarded-%s" .) "" }}
+{{- end }}
 {{- $blocks := dict
+  "strip-identity" (dict "headers" (dict "customRequestHeaders" $identity))
   "headers" (dict "headers" (dict "customResponseHeaders" (dict "Cache-Control" "private, no-store")))
   "auth-user" (dict "forwardAuth" (merge (dict "address" $auth) $forward))
   "auth-platform-admin" (dict "forwardAuth" (merge (dict "address" (printf "%s?allowed_groups=%s" $auth .Values.auth.roles.platformAdmin)) $forward))
@@ -18,13 +26,13 @@ answers of the entries after them carry the headers too.
 {{- $_ := set $blocks (printf "rl-%s" $name) (dict "rateLimit" (pick $limit "average" "period" "burst")) }}
 {{- end }}
 {{- $chains := dict
-  "public" (list "headers" "rl-public")
-  "static" (list "rl-public")
-  "web" (list "rl-public")
-  "user" (list "headers" "rl-api" "auth-user")
-  "trading" (list "headers" "rl-trading" "auth-user")
-  "platform-admin" (list "headers" "rl-api" "auth-platform-admin")
-  "deny" (list "headers" "deny-all")
+  "public" (list "strip-identity" "headers" "rl-public")
+  "static" (list "strip-identity" "rl-public")
+  "web" (list "strip-identity" "rl-public")
+  "user" (list "strip-identity" "headers" "rl-api" "auth-user")
+  "trading" (list "strip-identity" "headers" "rl-trading" "auth-user")
+  "platform-admin" (list "strip-identity" "headers" "rl-api" "auth-platform-admin")
+  "deny" (list "strip-identity" "headers" "deny-all")
 -}}
 {{- range $name, $spec := $blocks }}
 ---

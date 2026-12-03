@@ -4,6 +4,7 @@ import { parseAllDocuments } from "yaml";
 
 import { ROOT, chartRouters, hostless, localMiddlewares, localRouters, readYaml, render } from "../support/chart.js";
 import type { Doc } from "../support/chart.js";
+import { IDENTITY_HEADERS } from "../support/table.js";
 
 // The local stack (local/) shows that the routes and checks work; these tests show that what it runs is the chart and
 // not a copy that drifted away. Helm renders the chart, local/ is read from its files, nothing is generated.
@@ -67,6 +68,20 @@ describe("middlewares", () => {
   });
 });
 
+describe("identity headers a client sends", () => {
+  it.each(variants.map(([name]) => name))("%s: strip-identity deletes exactly them, first on every chain", (variant) => {
+    const middlewares = docsOf(variant).filter((doc) => doc["kind"] === "Middleware");
+    const strip = middlewares.find((doc) => doc["metadata"]["name"] === "gateway-strip-identity");
+    // A Traefik headers Middleware deletes a request header that it sets to "".
+    expect(strip?.["spec"]["headers"]["customRequestHeaders"]).toEqual(Object.fromEntries(IDENTITY_HEADERS.map((name) => [name, ""])));
+    const chains = middlewares.filter((doc) => doc["spec"]["chain"]);
+    expect(chains.map((doc) => doc["metadata"]["name"]).sort()).toEqual(
+      ["deny", "platform-admin", "public", "static", "trading", "user", "web"].map((cls) => `gateway-${cls}`),
+    );
+    for (const chain of chains) expect(chain["spec"]["chain"]["middlewares"][0]["name"], chain["metadata"]["name"]).toBe("gateway-strip-identity");
+  });
+});
+
 describe("oauth2-proxy", () => {
   const compose = (): Doc => readYaml("local/compose.yaml");
 
@@ -121,6 +136,13 @@ describe("Traefik and the backends", () => {
     expect(local["aliasHeadersStrategy"]).toBe("delete");
     expect(Object.values(local["encodedCharacters"])).toHaveLength(7);
     expect(Object.values(local["encodedCharacters"]).every((allowed) => allowed === false)).toBe(true);
+  });
+
+  it("read IngressRoutes and Middlewares only from the Gateway's namespace, so none made elsewhere becomes a route", () => {
+    const providers = readYaml("helm/traefik-values.yaml")["providers"];
+    expect(providers["kubernetesCRD"]["namespaces"]).toEqual(["gateway"]);
+    expect(providers["kubernetesGateway"]["gateways"].map((gateway: { namespace: string }) => gateway.namespace)).toEqual(["gateway"]);
+    expect(providers["kubernetesIngress"]["enabled"]).toBe(false);
   });
 
   it("run the Traefik of the chart values, tag and digest", () => {

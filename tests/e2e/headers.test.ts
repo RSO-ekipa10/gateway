@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { send, tokenOf } from "../support/http.js";
-import { protectedCases, routeCases, tokenSpecFor } from "../support/table.js";
+import { IDENTITY_HEADERS, protectedCases, routeCases, tokenSpecFor } from "../support/table.js";
 
 const NO_STORE = "private, no-store";
 // The login pages' static files and the web UI carry no tenant data, so they may be cached.
@@ -40,6 +40,21 @@ describe("X-Correlation-Id", () => {
   });
 });
 
+describe("identity headers a client sends never reach a service", () => {
+  // The services take the caller from the token. A header like X-Auth-Request-User is what a service behind an
+  // authenticating proxy might trust, so none may come in from outside, whatever the route class.
+  const claimed = Object.fromEntries(IDENTITY_HEADERS.map((name) => [name.toLowerCase(), "platform-admin@chance.example"]));
+
+  it.each(routeCases)("$cls: $method $path", async (c) => {
+    const reply = await send({ method: c.method, path: c.path, token: tokenFor(c.cls), headers: claimed });
+    expect(reply.status).toBe(200);
+    expect(reply.backend).toBe(c.backend);
+    expect(IDENTITY_HEADERS.map((name) => name.toLowerCase()).filter((name) => name in reply.seen.headers)).toEqual([]);
+    // Not an empty check: the request's own forwarding headers still arrive.
+    expect(reply.seen.headers["x-forwarded-for"]).toBeDefined();
+  });
+});
+
 describe("headers a client could use to pass for someone else", () => {
   it("its own X-Forwarded-For and X-Real-Ip are not trusted, so the rate limit keys on its real address", async () => {
     const reply = await send({
@@ -50,6 +65,16 @@ describe("headers a client could use to pass for someone else", () => {
     expect(reply.status).toBe(200);
     expect(reply.seen.headers["x-forwarded-for"] ?? "").not.toContain("198.51.100.23");
     expect(reply.seen.headers["x-real-ip"] ?? "").not.toContain("198.51.100.23");
+  });
+
+  it("identity headers do not sway the gateway's own decision", async () => {
+    // oauth2-proxy would read them only with --pass-user-headers in a reverse-proxy mode this chart does not use.
+    const reply = await send({
+      path: "/v1/tenants",
+      token: tokenOf({ groups: ["/trader"] }),
+      headers: { "x-auth-request-groups": "platform-admin", "x-forwarded-groups": "platform-admin", "x-forwarded-user": "admin" },
+    });
+    expect(reply.status).toBe(403);
   });
 
   it("a header whose name aliases another one (X_Auth_User or X.Auth.User for X-Auth-User) is dropped", async () => {
