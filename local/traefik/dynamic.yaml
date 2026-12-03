@@ -148,6 +148,20 @@ http:
 
   middlewares:
     # The building blocks of helm/templates/middlewares.yaml.
+    # Request headers that name a caller: setting one to "" deletes it, before anything else runs.
+    gateway-strip-identity:
+      headers:
+        customRequestHeaders:
+          X-Auth-Request-User: ""
+          X-Auth-Request-Email: ""
+          X-Auth-Request-Groups: ""
+          X-Auth-Request-Preferred-Username: ""
+          X-Auth-Request-Access-Token: ""
+          X-Forwarded-User: ""
+          X-Forwarded-Email: ""
+          X-Forwarded-Groups: ""
+          X-Forwarded-Preferred-Username: ""
+          X-Forwarded-Access-Token: ""
     gateway-headers:
       headers:
         customResponseHeaders:
@@ -173,28 +187,29 @@ http:
       ipAllowList:
         sourceRange: [192.0.2.1/32]
 
-    # One chain per class; the response headers come first, so the 401, 403 and 429 answers carry them too.
+    # One chain per class: strip-identity first on every one, then the response headers, so the 401, 403 and 429
+    # answers carry them too.
     gateway-public:
       chain:
-        middlewares: [gateway-headers, gateway-rl-public]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-public]
     gateway-static:
       chain:
-        middlewares: [gateway-rl-public]
+        middlewares: [gateway-strip-identity, gateway-rl-public]
     gateway-web:
       chain:
-        middlewares: [gateway-rl-public]
+        middlewares: [gateway-strip-identity, gateway-rl-public]
     gateway-user:
       chain:
-        middlewares: [gateway-headers, gateway-rl-api, gateway-auth-user]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-api, gateway-auth-user]
     gateway-trading:
       chain:
-        middlewares: [gateway-headers, gateway-rl-trading, gateway-auth-user]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-trading, gateway-auth-user]
     gateway-platform-admin:
       chain:
-        middlewares: [gateway-headers, gateway-rl-api, gateway-auth-platform-admin]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-api, gateway-auth-platform-admin]
     gateway-deny:
       chain:
-        middlewares: [gateway-headers, gateway-deny-all]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-deny-all]
 
   # One echo container per Service of the chart, on the chart's port, and oauth2-proxy for the deny routes.
   services:
