@@ -108,6 +108,11 @@ The role a route needs is the query string of its ForwardAuth address: `/oauth2/
 the one role class there is. Answers: `202` for a valid token with a listed role (or no role required), `401` for a
 missing or invalid token (bad signature, issuer, audience or expiry), `403` for a valid token without the role.
 
+**Checked** behind a real Traefik with exactly the settings the chart renders, a stub key set and tokens signed by the
+tests ([Local proof](#local-proof), `tests/e2e/auth.test.ts`): every expectation above holds, among them a trader's
+token on the platform-admin route (403), a token without `realm_access` on a user route (passes) and tokens with
+another issuer or audience, expired or malformed (401).
+
 An invalid token and a key set that cannot be fetched end the same way: oauth2-proxy logs the error, the request stays
 without a session and `/oauth2/auth` answers 401. So a status code cannot tell a bad token from an unreachable
 identity provider; see "Not done yet" for the NetworkPolicy that can cause the second.
@@ -170,6 +175,33 @@ provider and one echo container per backend. Its routes are written as Traefik f
 HTTPRoutes. `tests/drift/chart-and-local.test.ts` renders the chart with the default, dev and prod values and fails
 when the routes, their priorities, the Middlewares, oauth2-proxy's settings or the image pins of `local/` differ.
 
+## Local proof
+
+`local/compose.yaml` runs the chart's Traefik (v3.7.17) and oauth2-proxy (v7.15.6), the same digests and settings, in
+front of one echo container per backend Service (`traefik/whoami` v1.12.0, named like the chart's Services, on port
+8080), so a test sees which backend answered and what it received. A stub identity provider (BusyBox `httpd`) serves the
+public key of a key pair made for each run, and a discovery document, at Keycloak's paths; the tests sign their tokens
+with the private key. There is no cluster and no Keycloak.
+
+```bash
+npm run test:e2e    # starts the stack, runs the tests, removes every container (needs a Docker daemon)
+npm run stack:down  # removes what a killed run left behind (the containers gw-e2e-*)
+```
+
+| Test file | What it shows |
+|---|---|
+| `tests/e2e/routing.test.ts` | Every prefix of the plan's table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; paths that only look like a prefix reach no service; another host name matches nothing |
+| `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
+| `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service |
+| `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted |
+| `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header, the same flood on another API route does not, and the limit fills up again |
+| `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
+
+Out of reach without a cluster: the Gateway API objects and Traefik's own translation of them (the drift tests compare
+with its formula), TLS with cert-manager and the HTTP to HTTPS redirect, the NetworkPolicy, the probes and the smoke
+test. The tokens carry the claims of the realm file (`realm_access.roles`, the audience `chance`, the organization's
+groups) but are not issued by Keycloak.
+
 ## Not done yet
 
 - **Web UI.** `/` goes to a Service `web` (port 8080) that does not exist yet; the route answers 500 until the UI is
@@ -182,8 +214,15 @@ when the routes, their priorities, the Middlewares, oauth2-proxy's settings or t
   namespace `gateway` and the Pods of its own namespace, but not oauth2-proxy yet. The `helm test` cannot show a
   blocked key fetch: a request without a token is refused with 401 without any key, and so is a token whose keys
   cannot be fetched.
+- **What only a cluster can prove** ("Local proof"): Traefik's own translation of the Gateway API objects,
+  cert-manager, the redirect, the NetworkPolicy, the probes and `helm test`. They are the first things to check after
+  the first install.
 
 ## Known limits and open points
+
+- Auth fails closed when oauth2-proxy is down, by construction: Traefik's ForwardAuth answers 5xx when it cannot reach
+  its address and has no switch to let requests through, and every protected chain ends in an `auth-*` entry (the
+  tests prove the 401 without a token on every protected route). No test stops the oauth2-proxy container and looks.
 
 - The `helm test` on the HTTPS listener checks only that HTTP redirects (301); the rest is to be checked by hand on the
   HTTPS listener after the first install.

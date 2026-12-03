@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+
+import { send, tokenOf } from "../support/http.js";
+import { API_SERVICES, routeCases, tokenSpecFor } from "../support/table.js";
+
+const everyRole = () => tokenOf({ roles: ["platform-admin"], groups: ["/tenant-admin", "/trader"] });
+
+describe("every prefix of the routing table", () => {
+  it.each(routeCases)("$label: $method $path reaches $backend (class $cls)", async (c) => {
+    const spec = tokenSpecFor(c.cls);
+    const token = spec && tokenOf(spec);
+
+    const reply = await send({ method: c.method, path: c.path, token });
+
+    expect(reply.status).toBe(200);
+    expect(reply.backend).toBe(c.backend);
+    // Nothing is stripped from or added to the path.
+    expect(reply.seen.path).toBe(c.path);
+    // The service checks the token again, so the gateway passes it on.
+    if (token) expect(reply.seen.headers["authorization"]).toBe(`Bearer ${token}`);
+  });
+});
+
+describe("which rule of a service wins", () => {
+  it("the exact /v1/tenants is for platform-admin, anything below it for any valid token", async () => {
+    const tenantAdmin = tokenOf({ groups: ["/tenant-admin"] });
+    const platformAdmin = tokenOf({ roles: ["platform-admin"] });
+    expect((await send({ path: "/v1/tenants", token: tenantAdmin })).status).toBe(403);
+    expect((await send({ path: "/v1/tenants", token: platformAdmin })).status).toBe(200);
+    expect((await send({ path: "/v1/tenants/acme/members", token: tenantAdmin })).status).toBe(200);
+    expect((await send({ path: "/v1/tenants/acme/members", token: platformAdmin })).status).toBe(200);
+  });
+
+  it("reading and creating markets need only a valid token: markets checks the tenant role", async () => {
+    const trader = tokenOf({ groups: ["/trader"] });
+    expect((await send({ path: "/v1/markets", token: trader })).status).toBe(200);
+    expect((await send({ method: "POST", path: "/v1/markets", token: trader })).status).toBe(200);
+    expect((await send({ method: "POST", path: "/v1/markets" })).status).toBe(401);
+  });
+
+  it("the provider's webhook is open only for POST on exactly its path", async () => {
+    expect((await send({ method: "POST", path: "/v1/webhooks/payment-provider" })).status).toBe(200);
+    expect((await send({ method: "GET", path: "/v1/webhooks/payment-provider" })).status).toBe(401);
+    expect((await send({ method: "POST", path: "/v1/webhooks/payment-provider/more" })).status).toBe(401);
+    expect((await send({ method: "POST", path: "/v1/webhooks/other" })).status).toBe(401);
+  });
+
+  it("the open webhook ignores an Authorization header the provider would never send", async () => {
+    const reply = await send({ method: "POST", path: "/v1/webhooks/payment-provider", token: "not-a-token-at-all" });
+    expect(reply.status).toBe(200);
+    expect(reply.backend).toBe("payments");
+  });
+});
+
+describe("paths that only look like a prefix of the table", () => {
+  it.each(["/v1/marketsx", "/v1/tradingx/orders", "/v1/tenantsx", "/v1/mex", "/v1/nothing-here", "/checkoutx", "/realms/chancex/a", "/resourcesx"])(
+    "%s reaches no API service",
+    async (path) => {
+      const reply = await send({ path, token: everyRole() });
+      expect(API_SERVICES).not.toContain(reply.backend);
+      expect([null, "web"]).toContain(reply.backend);
+    },
+  );
+});
+
+describe("the host name", () => {
+  it("is part of every rule: another Host header matches nothing", async () => {
+    const reply = await send({ path: "/v1/me", token: tokenOf({ groups: ["/trader"] }), host: "elsewhere.example" });
+    expect(reply.status).toBe(404);
+    expect(reply.backend).toBeNull();
+  });
+});
