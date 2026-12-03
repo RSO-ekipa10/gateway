@@ -113,6 +113,16 @@ describe("oauth2-proxy", () => {
 });
 
 describe("Traefik and the backends", () => {
+  it("refuse encoded path characters and delete alias headers on every entry point, as the chart values do", () => {
+    const ports = readYaml("helm/traefik-values.yaml")["ports"];
+    const local = readYaml("local/traefik/traefik.yaml")["entryPoints"]["web"]["http"];
+    expect(local).toEqual(ports["web"]["http"]);
+    expect(ports["websecure"]["http"]).toEqual(ports["web"]["http"]);
+    expect(local["aliasHeadersStrategy"]).toBe("delete");
+    expect(Object.values(local["encodedCharacters"])).toHaveLength(7);
+    expect(Object.values(local["encodedCharacters"]).every((allowed) => allowed === false)).toBe(true);
+  });
+
   it("run the Traefik of the chart values, tag and digest", () => {
     const { tag, digest } = readYaml("helm/traefik-values.yaml")["image"];
     expect(readYaml("local/compose.yaml")["services"]["traefik"]["image"]).toBe(`traefik:${tag}@${digest}`);

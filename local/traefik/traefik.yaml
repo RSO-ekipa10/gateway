@@ -9,6 +9,17 @@ entryPoints:
   # The container port of the chart's entry point "web".
   web:
     address: ":8000"
+    # The request hardening of ports.*.http in helm/traefik-values.yaml (the drift tests compare them).
+    http:
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+      aliasHeadersStrategy: delete
 
 providers:
   file:

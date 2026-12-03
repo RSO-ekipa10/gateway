@@ -55,14 +55,30 @@ ingressRoute:
   dashboard:
     enabled: false
 
+# Request hardening, the same on both entry points. Traefik 3.7 lets encoded slashes, backslashes, null bytes,
+# semicolons, percent signs, question marks and hashes through in the path by default, so "/v1/trading/..%2finternal"
+# reached trading as written; now such a path answers 400 before any route. A header whose name only aliases another
+# one (X_Auth_User for X-Auth-User) is deleted instead of forwarded. local/traefik/traefik.yaml repeats this, and the
+# drift tests compare the two.
 ports:
   # Container ports of the entry points; the Gateway listeners use these (8000 and 8443), the Service maps 80 and 443.
   web:
     port: 8000
     exposedPort: 80
+    http: &hardening
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+      aliasHeadersStrategy: delete
   websecure:
     port: 8443
     exposedPort: 443
+    http: *hardening
 
 # The public IP of the cluster. "Local" keeps the client address, which the RateLimit uses as its key.
 service:

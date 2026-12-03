@@ -192,10 +192,11 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 
 | Test file | What it shows |
 |---|---|
+| `tests/drift/chart-and-local.test.ts` | The routes with their priorities, the Middleware chains, oauth2-proxy's settings, the image pins and the entry points' request hardening are the same in the chart (rendered with the default, dev and prod values) and in `local/` |
 | `tests/e2e/routing.test.ts` | Every prefix of the plan's table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; paths that only look like a prefix reach no service; another host name matches nothing |
 | `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
-| `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service |
-| `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted |
+| `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
+| `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped |
 | `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header, the same flood on another API route does not, and the limit fills up again |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
 
@@ -204,6 +205,12 @@ What the proof found, each fixed in the chart and kept by a test:
 - `GET /v1/tenants/`, with a trailing slash, fell to the prefix rule that any valid token passes instead of the
   platform-admin rule of the exact path `/v1/tenants`; a tenant-admin could list every tenant. The path with the slash
   is now an exact match of the platform-admin rule too.
+- Traefik 3.7 lets encoded slashes, backslashes, null bytes, semicolons, percent signs, question marks and hashes
+  through in the path by default (the entry point option `http.encodedCharacters`, all allowed), so
+  `/v1/trading/..%2finternal` reached trading as written and `/realms/chance/..%2fmaster/...` reached identity. Both
+  entry points now refuse them with 400 (`ports.*.http` in `traefik-values.yaml`).
+- A header whose name aliases another one (`X_Auth_User` for `X-Auth-User`) was forwarded (`aliasHeadersStrategy`
+  is `keep` by default); both entry points now delete it.
 
 Out of reach without a cluster: the Gateway API objects and Traefik's own translation of them (the drift tests compare
 with its formula), TLS with cert-manager and the HTTP to HTTPS redirect, the NetworkPolicy, the probes and the smoke

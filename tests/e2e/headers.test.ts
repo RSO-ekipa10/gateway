@@ -51,4 +51,16 @@ describe("headers a client could use to pass for someone else", () => {
     expect(reply.seen.headers["x-forwarded-for"] ?? "").not.toContain("198.51.100.23");
     expect(reply.seen.headers["x-real-ip"] ?? "").not.toContain("198.51.100.23");
   });
+
+  it("a header whose name aliases another one (X_Auth_User or X.Auth.User for X-Auth-User) is dropped", async () => {
+    const reply = await send({
+      path: "/v1/me",
+      token: tokenOf({ groups: ["/trader"] }),
+      headers: { x_auth_user: "admin", "x.auth.user": "admin", "x-correlation-id": "corr-7" },
+    });
+    expect(reply.status).toBe(200);
+    expect(Object.keys(reply.seen.headers).filter((name) => /^x[_.]/.test(name))).toEqual([]);
+    // Only the aliases go: a plain header next to them still arrives.
+    expect(reply.seen.headers["x-correlation-id"]).toBe("corr-7");
+  });
 });
