@@ -1,0 +1,7 @@
+# Dev overrides for a local cluster: a self-signed certificate for a name that resolves to the local machine.
+# The rest as in values.yaml.
+hostname: chance.localhost
+
+tls:
+  issuer:
+    type: selfSigned

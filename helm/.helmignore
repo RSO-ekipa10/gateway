@@ -1,0 +1,5 @@
+# The values of the official Traefik chart belong to its own release, not to this chart.
+traefik-values.yaml
+.DS_Store
+*.swp
+*.tmp

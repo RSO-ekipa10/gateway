@@ -1,0 +1,86 @@
+# Values of the official Traefik chart (https://traefik.github.io/charts), a separate Helm release "traefik" in the
+# namespace "gateway", installed before the gateway chart.
+# Chart 42.3.1 (2026-11-06) ships Traefik Proxy v3.7.17 and the Traefik CRDs; Traefik v3.7 supports Gateway API v1.6.3
+# (Standard channel), whose CRDs are applied before it.
+
+# Image pinned by tag and digest (the digest wins); versionOverride tells the chart which version the digest is.
+image:
+  tag: v3.7.17
+  digest: sha256:f4bb143d1135a579b630ed491e17ec50f6f7c9c6a30585ff3d385471d2a86f5a
+versionOverride: v3.7.17
+
+# One replica; two only for a high-availability demo. The RateLimit counters are per replica.
+deployment:
+  replicas: 1
+
+# Small node: Traefik and oauth2-proxy together take about 100 to 150 MiB.
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
+
+providers:
+  # IngressRoute and Middleware CRDs: the Middlewares are attached to HTTPRoutes as ExtensionRef filters, which needs
+  # this provider. No cross-namespace references.
+  kubernetesCRD:
+    enabled: true
+    allowCrossNamespace: false
+    allowExternalNameServices: false
+  # No Ingress objects in this cluster: the Gateway API is the only way in.
+  kubernetesIngress:
+    enabled: false
+  kubernetesGateway:
+    enabled: true
+    experimentalChannel: false
+    # Serve only the Gateway of the gateway chart (release "gateway" in the namespace "gateway").
+    gateways:
+      - name: gateway
+        namespace: gateway
+
+# The GatewayClass "traefik" comes from this chart; the Gateway itself is rendered by the gateway chart, which owns the
+# listeners, the hostname and the certificate.
+gatewayClass:
+  enabled: true
+gateway:
+  enabled: false
+ingressClass:
+  enabled: false
+
+# No dashboard and no API on a public port.
+api:
+  dashboard: false
+ingressRoute:
+  dashboard:
+    enabled: false
+
+ports:
+  # Container ports of the entry points; the Gateway listeners use these (8000 and 8443), the Service maps 80 and 443.
+  web:
+    port: 8000
+    exposedPort: 80
+  websecure:
+    port: 8443
+    exposedPort: 443
+
+# The public IP of the cluster. "Local" keeps the client address, which the RateLimit uses as its key.
+service:
+  spec:
+    type: LoadBalancer
+    externalTrafficPolicy: Local
+
+# Access log as JSON for the logging stack. Headers are dropped by default (no Authorization header in the log), and
+# so are query parameters.
+accessLog:
+  enabled: true
+  format: json
+  fields:
+    headers:
+      defaultMode: drop
+    queryParameters:
+      defaultMode: drop
+
+log:
+  format: json
+  level: INFO

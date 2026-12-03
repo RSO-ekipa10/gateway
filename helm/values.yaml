@@ -1,0 +1,104 @@
+# Defaults of the gateway chart; values-dev.yaml and values-prod.yaml override them. Secrets never go into values
+# (the client secret and the cookie secret of oauth2-proxy come from the Secret named by auth.existingSecret).
+#
+# The chart expects the release name "gateway" in the namespace "gateway": traefik-values.yaml and the NetworkPolicies
+# of the services name that namespace.
+
+# Public host name of the gateway: listener, routes and certificate. The real host is set at deploy with
+# --set-string hostname=...
+hostname: chance.example
+
+# GatewayClass created by the official Traefik chart (traefik-values.yaml).
+gatewayClassName: traefik
+
+# Container ports of Traefik's entry points "web" and "websecure": the Gateway listeners name these, not 80 and 443
+# (the Traefik Service maps 80 and 443 to them).
+listeners:
+  httpPort: 8000
+  httpsPort: 8443
+
+# TLS: an HTTPS listener with a certificate from cert-manager, and HTTP redirected to HTTPS.
+tls:
+  enabled: true
+  secretName: gateway-tls
+  issuer:
+    # acme: Let's Encrypt with the HTTP-01 challenge solved through this Gateway (Issuer and Certificate are rendered)
+    # selfSigned: a self-signed certificate for a local cluster (Issuer and Certificate)
+    # existing: only the Certificate, issued by tls.issuer.ref (an Issuer or ClusterIssuer that already exists)
+    type: acme
+    acme:
+      # Staging by default (no rate limits, but browsers do not trust it); values-prod.yaml sets production.
+      server: https://acme-staging-v02.api.letsencrypt.org/directory
+      # Contact address of the ACME account; empty means none (cert-manager allows that). Set at deploy from the
+      # organization secret ACME_EMAIL.
+      email: ""
+      accountKeySecretName: gateway-acme-account
+    ref:
+      name: ""
+      kind: ClusterIssuer
+
+# Where the backend Services run. The Gateway and the routes live in the release namespace. Empty = the release
+# namespace.
+services:
+  namespace: prod
+
+# Backend Services (service name and port); the names are the Helm release names of the service charts.
+backends:
+  identity: { service: identity, port: 8080 }
+
+# oauth2-proxy, the target of the ForwardAuth middlewares. It validates the bearer JWT (signature, issuer, audience,
+# expiry) against the identity provider's keys and compares the realm roles with the roles of the route class.
+auth:
+  image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+  pullPolicy: IfNotPresent
+  # One replica by default, two only for a high-availability demo; the schema allows at most two.
+  replicaCount: 1
+  port: 4180
+  realm: chance
+  # Expected "aud" of the access token (the realm's audience).
+  audience: chance
+  # The token's "iss": the identity provider's public address as the browser sees it. Empty =
+  # https://<hostname>/realms/<realm> (http when tls.enabled is false). Tokens with another issuer are refused.
+  issuer: ""
+  # Where oauth2-proxy fetches the signing keys, inside the cluster. Empty = the identity Service in services.namespace.
+  jwksUrl: ""
+  # Claim with the roles (a dotted path into the token) and the realm role of the platform-admin class. Tenant roles
+  # are organization groups, not realm roles, so they are not checked here (token contract v2).
+  rolesClaim: realm_access.roles
+  roles:
+    platformAdmin: platform-admin
+  # Secret with OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET. The pipeline creates it from the
+  # organization secret GATEWAY_ENV; the chart never holds the values.
+  existingSecret: gateway-env
+  # Further non-secret OAUTH2_PROXY_* settings (string values); they override the chart's own settings.
+  extraEnv: {}
+  podAnnotations: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+  probes:
+    path: /ping
+    periodSeconds: 10
+    failureThreshold: 3
+
+# Pod annotations from the organization's pipeline: checksum/app-env, a hash of the Secret gateway-env, so the
+# oauth2-proxy Pods (the only Pods that read it) restart when the secrets change. Rendered next to auth.podAnnotations;
+# leave empty here.
+podAnnotations: {}
+
+# Admits only Traefik to oauth2-proxy (and the smoke test Pod); needs a network policy engine in the cluster.
+networkPolicy:
+  enabled: false
+  traefikNamespaceLabels:
+    kubernetes.io/metadata.name: gateway
+  traefikPodLabels:
+    app.kubernetes.io/name: traefik
+
+# The smoke test of every deploy: oauth2-proxy answers, refuses a request without a token, and Traefik answers on its
+# HTTP port (a redirect with TLS, 403 for /v1/internal without).
+smokeTest:
+  image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+  traefikAddress: traefik.gateway.svc:80

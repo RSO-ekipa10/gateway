@@ -1,0 +1,28 @@
+{{- /*
+With TLS, one route on the http listener redirects everything to HTTPS. The ACME challenge route that cert-manager
+adds has an exact path, so it wins over that redirect.
+*/ -}}
+{{- $fullname := include "gateway.fullname" . -}}
+{{- if .Values.tls.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-https-redirect
+  labels:
+    {{- include "gateway.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $fullname }}
+      sectionName: http
+  hostnames:
+    - {{ .Values.hostname | quote }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+{{- end }}
