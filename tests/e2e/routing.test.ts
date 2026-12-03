@@ -31,6 +31,16 @@ describe("which rule of a service wins", () => {
     expect((await send({ path: "/v1/tenants/acme/members", token: platformAdmin })).status).toBe(200);
   });
 
+  it("a trailing slash on the tenant list does not let a tenant-admin in", async () => {
+    const tenantAdmin = tokenOf({ groups: ["/tenant-admin"] });
+    for (const path of ["/v1/tenants/", "/v1/tenants//"]) {
+      const reply = await send({ path, token: tenantAdmin });
+      expect(reply.status, path).toBe(403);
+      expect(reply.backend, path).toBeNull();
+    }
+    expect((await send({ path: "/v1/tenants/", token: tokenOf({ roles: ["platform-admin"] }) })).status).toBe(200);
+  });
+
   it("reading and creating markets need only a valid token: markets checks the tenant role", async () => {
     const trader = tokenOf({ groups: ["/trader"] });
     expect((await send({ path: "/v1/markets", token: trader })).status).toBe(200);

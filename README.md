@@ -46,7 +46,7 @@ one wins (an exact path, then the longer prefix, then a match with a method).
 
 | Path | Method | Backend | Class | Who gets through |
 |---|---|---|---|---|
-| `/v1/tenants` (exact) | any | tenants | `platform-admin` | create and list tenants: the role `platform-admin` |
+| `/v1/tenants`, `/v1/tenants/` (exact) | any | tenants | `platform-admin` | create and list tenants: the role `platform-admin` |
 | `/v1/tenants/...` | any | tenants | `user` | one tenant's invites, members and roles: any valid token (tenants checks `tenant-admin`) |
 | `/v1/me...`, `/v1/invites/...` | any | tenants | `user` | any valid token, also without an organization (accepting an invite is how a user gets one) |
 | `/v1/markets/...` | any | markets | `user` | any valid token (markets checks `trader` and `tenant-admin`) |
@@ -198,6 +198,12 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted |
 | `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header, the same flood on another API route does not, and the limit fills up again |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
+
+What the proof found, each fixed in the chart and kept by a test:
+
+- `GET /v1/tenants/`, with a trailing slash, fell to the prefix rule that any valid token passes instead of the
+  platform-admin rule of the exact path `/v1/tenants`; a tenant-admin could list every tenant. The path with the slash
+  is now an exact match of the platform-admin rule too.
 
 Out of reach without a cluster: the Gateway API objects and Traefik's own translation of them (the drift tests compare
 with its formula), TLS with cert-manager and the HTTP to HTTPS redirect, the NetworkPolicy, the probes and the smoke
