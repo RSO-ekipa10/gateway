@@ -2,7 +2,8 @@
 # .github/workflows/service-ci-cd.yml); this file only says when it runs and with which settings. The gateway has no
 # code and no image of its own (Helm values and templates), so it calls the shared workflow with build-image: false.
 #   pull request   job "pipeline / test": workflow lint, Helm 4, chart lint and schema check (dev and prod values),
-#                  helm test hook
+#                  helm test hook; jobs "chart-rules / test" and "chart-rules / e2e" (chart-ci.yml): the tests, the
+#                  CRD schemas, the drift tests and the local stack
 #   push to main   the same checks
 #   manual run     redeploy or roll back to the chart of an earlier commit of main (input "sha")
 name: ci-cd
@@ -32,6 +33,10 @@ concurrency:
 jobs:
   pipeline:
     # The caller's job id plus the called job "test" give the check "pipeline / test" the ruleset requires.
+    # A push to main deploys only after "chart-rules" passed, the stack tests included; a pull request runs both and
+    # shows both results; a manual run has no "chart-rules", since it redeploys a commit main has checked already.
+    needs: chart-rules
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.chart-rules.result == 'success') }}
     permissions:
       contents: read
       id-token: write # OIDC login to Azure in the deploy job
@@ -52,3 +57,10 @@ jobs:
       azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       # KEY=value lines: OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET, the Secret gateway-env.
       app-env: ${{ secrets.GATEWAY_ENV }}
+
+  chart-rules:
+    # The gateway's own checks in chart-ci.yml: its jobs test and e2e give "chart-rules / test" and "chart-rules / e2e".
+    if: github.event_name != 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/chart-ci.yml

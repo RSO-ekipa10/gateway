@@ -141,7 +141,9 @@ Every image is pinned by tag and digest.
 | oauth2-proxy | v7.15.6 (2026-11-05), `sha256:c3415e86...12048` |
 | busybox (smoke test) | 1.38.0 with digest, the same pin as the service charts |
 | Helm | v4.3.1, locally and in the pipeline |
+| kubeconform | v0.8.0 (in the pipeline its image `ghcr.io/yannh/kubeconform`, pinned by digest), Kubernetes schemas 1.35.0, the CRD schemas of github.com/datreeio/CRDs-catalog at commit `89c736bd` |
 | actionlint | 1.7.12, image pinned by digest |
+| Pipeline actions | pinned by commit SHA (checkout v7.0.1, setup-node v7.1.0, setup-helm v5.0.1, upload-artifact v7.0.2), the SHAs of the organization's `service-ci-cd.yml` |
 
 Sizes: one replica each; Traefik requests 50m and 64Mi, limit 128Mi; oauth2-proxy requests 10m and 32Mi, limit 64Mi.
 The schema allows at most two oauth2-proxy replicas (a high-availability demo); the Traefik replicas are set in
@@ -202,7 +204,23 @@ with its formula), TLS with cert-manager and the HTTP to HTTPS redirect, the Net
 test. The tokens carry the claims of the realm file (`realm_access.roles`, the audience `chance`, the organization's
 groups) but are not issued by Keycloak.
 
+## Pipeline
+
+`.github/workflows/ci-cd.yml` runs on every pull request, every push to `main` and on a manual run. Its job
+`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false` and `namespace: gateway`; its job
+`chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml) for what the shared workflow does not check. On a
+push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules` passed.
+
+| Check | Steps |
+|---|---|
+| `pipeline / test` | workflow lint, Helm 4, `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
+| `chart-rules / test` | workflow lint, `npm ci`, ESLint, `tsc`, `helm lint --strict` with the default, dev and prod values, kubeconform with the Gateway API and Traefik schemas on this chart (dev, prod) and on the Traefik chart with `traefik-values.yaml`, the `helm test` hook, the drift tests |
+| `chart-rules / e2e` | `npm ci`, the tests against the Docker stack, the removal of leftover containers, the reports and logs kept for 7 days |
+
 ## Not done yet
+
+- **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
+  `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
 
 - **Web UI.** `/` goes to a Service `web` (port 8080) that does not exist yet; the route answers 500 until the UI is
   built and its Service has that name (`backends.web` in `helm/values.yaml`).
@@ -219,6 +237,9 @@ groups) but are not issued by Keycloak.
   the first install.
 
 ## Known limits and open points
+
+- The `e2e` job pulls four public images (Traefik, oauth2-proxy, BusyBox, whoami) without logging in, so a registry's
+  rate limit on a shared runner address can fail a run; running it again fixes that.
 
 - Auth fails closed when oauth2-proxy is down, by construction: Traefik's ForwardAuth answers 5xx when it cannot reach
   its address and has no switch to let requests through, and every protected chain ends in an `auth-*` entry (the
