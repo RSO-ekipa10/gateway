@@ -23,9 +23,11 @@ resources:
 
 providers:
   # IngressRoute and Middleware CRDs: the Middlewares are attached to HTTPRoutes as ExtensionRef filters, which needs
-  # this provider. No cross-namespace references.
+  # this provider. It reads the namespace gateway only: an IngressRoute made in any other namespace would be a public
+  # route around the token, role and /v1/internal rules. No cross-namespace references.
   kubernetesCRD:
     enabled: true
+    namespaces: [gateway]
     allowCrossNamespace: false
     allowExternalNameServices: false
   # No Ingress objects in this cluster: the Gateway API is the only way in.

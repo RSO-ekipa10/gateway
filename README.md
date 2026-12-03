@@ -71,10 +71,10 @@ internal port 8081 and every service's health endpoints. A path that matches not
 Building blocks: `strip-identity` (deletes the request headers that name a caller, `X-Auth-Request-` and
 `X-Forwarded-` followed by `User`, `Email`, `Groups`, `Preferred-Username` or `Access-Token`; a headers Middleware
 deletes a request header it sets to an empty value), `headers` (`Cache-Control: private, no-store`, INF-02), `rl-api`,
-`rl-trading` and `rl-public`
-(Traefik RateLimit per client address, one per entry of `rateLimit`; trading's is the stricter one, REQ-23),
-`auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with `?allowed_groups=platform-admin`),
-and `deny-all` (an `ipAllowList` that admits only a reserved documentation address, so it answers 403 to everyone).
+`rl-trading` and `rl-public` (Traefik RateLimit per client address, one per entry of `rateLimit`; trading's is the
+stricter one, REQ-23), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
+`?allowed_groups=platform-admin`), and `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
+so it answers 403 to everyone).
 
 Each class is one chain, in this order: `strip-identity` first on every chain, so no service ever gets an identity
 header from a client (the gateway sets none itself); then the response headers where the chain has them, so the 401,
@@ -90,7 +90,9 @@ header from a client (the gateway sets none itself); then the response headers w
 | `deny` | strip-identity, headers, deny-all |
 
 A rule attaches its chain as one `ExtensionRef` filter (`group: traefik.io`, `kind: Middleware`), which Traefik reads
-through its Kubernetes CRD provider.
+through its Kubernetes CRD provider. `traefik-values.yaml` keeps that provider to the namespace `gateway`
+(`providers.kubernetesCRD.namespaces`): an `IngressRoute` made in another namespace is never read, so it cannot become
+a public route around the token, role and `/v1/internal` rules.
 
 ## The token check
 

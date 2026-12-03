@@ -138,6 +138,13 @@ describe("Traefik and the backends", () => {
     expect(Object.values(local["encodedCharacters"]).every((allowed) => allowed === false)).toBe(true);
   });
 
+  it("read IngressRoutes and Middlewares only from the Gateway's namespace, so none made elsewhere becomes a route", () => {
+    const providers = readYaml("helm/traefik-values.yaml")["providers"];
+    expect(providers["kubernetesCRD"]["namespaces"]).toEqual(["gateway"]);
+    expect(providers["kubernetesGateway"]["gateways"].map((gateway: { namespace: string }) => gateway.namespace)).toEqual(["gateway"]);
+    expect(providers["kubernetesIngress"]["enabled"]).toBe(false);
+  });
+
   it("run the Traefik of the chart values, tag and digest", () => {
     const { tag, digest } = readYaml("helm/traefik-values.yaml")["image"];
     expect(readYaml("local/compose.yaml")["services"]["traefik"]["image"]).toBe(`traefik:${tag}@${digest}`);
