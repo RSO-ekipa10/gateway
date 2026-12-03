@@ -10,6 +10,8 @@
     "tls",
     "services",
     "backends",
+    "routes",
+    "rateLimit",
     "auth",
     "networkPolicy",
     "smokeTest"
@@ -131,6 +133,34 @@
       "required": [
         "identity"
       ]
+    },
+    "routes": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/definitions/route"
+      },
+      "description": "One HTTPRoute per entry; the entry's name becomes part of the route's name"
+    },
+    "rateLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "api",
+        "trading",
+        "public"
+      ],
+      "properties": {
+        "api": {
+          "$ref": "#/definitions/limit"
+        },
+        "trading": {
+          "$ref": "#/definitions/limit"
+        },
+        "public": {
+          "$ref": "#/definitions/limit"
+        }
+      }
     },
     "auth": {
       "type": "object",
@@ -321,6 +351,107 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535
+        }
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "rules"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "false leaves the route out"
+        },
+        "backend": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A key of backends, or self for oauth2-proxy (deny rules)"
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "class",
+              "matches"
+            ],
+            "properties": {
+              "class": {
+                "enum": [
+                  "public",
+                  "static",
+                  "web",
+                  "user",
+                  "trading",
+                  "platform-admin",
+                  "deny"
+                ]
+              },
+              "matches": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^/[A-Za-z0-9._~/-]*$"
+                    },
+                    "type": {
+                      "enum": [
+                        "Exact",
+                        "PathPrefix"
+                      ]
+                    },
+                    "method": {
+                      "enum": [
+                        "GET",
+                        "HEAD",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                        "OPTIONS"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "average",
+        "period",
+        "burst"
+      ],
+      "properties": {
+        "average": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "period": {
+          "type": "string",
+          "pattern": "^[0-9]+(ms|s|m)$"
+        },
+        "burst": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

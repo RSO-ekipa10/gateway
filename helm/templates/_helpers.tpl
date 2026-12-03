@@ -36,6 +36,23 @@ capabilities:
 {{- if .Values.tls.enabled -}}true{{- end -}}
 {{- end -}}
 
+{{/* The backends' namespace when it is not the release namespace; empty when it is. */}}
+{{- define "gateway.servicesNamespace" -}}
+{{- if and .Values.services.namespace (ne .Values.services.namespace .Release.Namespace) -}}{{ .Values.services.namespace }}{{- end -}}
+{{- end -}}
+
+{{/* The ForwardAuth address of oauth2-proxy. Traefik keeps its query string, which carries allowed_groups. */}}
+{{- define "gateway.authAddress" -}}
+{{- printf "http://%s.%s.svc:%v/oauth2/auth" (include "gateway.authname" .) .Release.Namespace .Values.auth.port -}}
+{{- end -}}
+
+{{/* The backend entry a route names, or a render error that says which route is wrong. Not for "self". */}}
+{{- define "gateway.backendOf" -}}
+{{- $be := index .root.Values.backends .route.backend -}}
+{{- if not $be -}}{{- fail (printf "routes.%s: backend %q is not in backends" .name .route.backend) -}}{{- end -}}
+{{- toJson $be -}}
+{{- end -}}
+
 {{/* The token issuer ("iss"): the identity provider's public address. */}}
 {{- define "gateway.issuer" -}}
 {{- if .Values.auth.issuer -}}

@@ -1,8 +1,62 @@
 {{- /*
-With TLS, one route on the http listener redirects everything to HTTPS. The ACME challenge route that cert-manager
-adds has an exact path, so it wins over that redirect.
+One HTTPRoute per entry of .Values.routes. Each rule carries exactly one ExtensionRef filter, the Middleware chain of
+its class (middlewares.yaml). With TLS the routes hang on the https listener, and one more route on the http listener
+redirects everything to HTTPS; the ACME challenge route that cert-manager adds there has an exact path, so it wins over
+the redirect.
 */ -}}
+{{- $root := . -}}
 {{- $fullname := include "gateway.fullname" . -}}
+{{- $listener := ternary "https" "http" (not (empty (include "gateway.tls" .))) -}}
+{{- $svcNs := include "gateway.servicesNamespace" . -}}
+{{- range $name, $route := .Values.routes }}
+{{- if or (not (hasKey $route "enabled")) $route.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-{{ $name }}
+  labels:
+    {{- include "gateway.labels" $root | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $fullname }}
+      sectionName: {{ $listener }}
+  hostnames:
+    - {{ $root.Values.hostname | quote }}
+  rules:
+    {{- range $rule := $route.rules }}
+    - matches:
+        {{- range $match := $rule.matches }}
+        - path:
+            type: {{ $match.type | default "PathPrefix" }}
+            value: {{ $match.path | quote }}
+          {{- with $match.method }}
+          method: {{ . }}
+          {{- end }}
+        {{- end }}
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: {{ $fullname }}-{{ $rule.class }}
+      backendRefs:
+        {{- if eq $route.backend "self" }}
+        - name: {{ include "gateway.authname" $root }}
+          port: {{ $root.Values.auth.port }}
+        {{- else }}
+        {{- $be := include "gateway.backendOf" (dict "root" $root "name" $name "route" $route) | fromJson }}
+        - name: {{ $be.service }}
+          {{- with $svcNs }}
+          namespace: {{ . }}
+          {{- end }}
+          port: {{ $be.port }}
+        {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
 {{- if .Values.tls.enabled }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
