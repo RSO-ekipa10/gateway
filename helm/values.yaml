@@ -95,10 +95,12 @@ routes:
   tenants:
     backend: tenants
     rules:
-      # Creating and listing tenants.
+      # Creating and listing tenants. The path with a trailing slash is listed as well: "/v1/tenants/" would otherwise
+      # fall to the prefix rule below, which any valid token passes (found by tests/e2e/routing.test.ts).
       - class: platform-admin
         matches:
           - { path: /v1/tenants, type: Exact }
+          - { path: /v1/tenants/, type: Exact }
       # One tenant's invites, members and roles (/v1/tenants/{id}/...; tenants checks tenant-admin), the caller's own
       # memberships (/v1/me...) and accepting an invite: a valid token without any organization is enough, since
       # these are how a user joins one.

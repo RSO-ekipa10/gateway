@@ -30,11 +30,17 @@ http:
       middlewares: [gateway-user]
       service: market-data
 
-    # tenants: the list of tenants (the exact path) is for platform-admin; below it, the caller's memberships and the
-    # invites need any valid token, and tenants checks tenant-admin itself.
+    # tenants: the list of tenants (the exact path, with or without the slash) is for platform-admin; below it, the
+    # caller's memberships and the invites need any valid token, and tenants checks tenant-admin itself.
     tenants-platform-admin-list:
       entryPoints: [web]
       rule: 'Host("chance.example") && Path("/v1/tenants")'
+      priority: 100016
+      middlewares: [gateway-platform-admin]
+      service: tenants
+    tenants-platform-admin-list-slash:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && Path("/v1/tenants/")'
       priority: 100016
       middlewares: [gateway-platform-admin]
       service: tenants
