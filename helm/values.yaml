@@ -37,14 +37,134 @@ tls:
       name: ""
       kind: ClusterIssuer
 
-# Where the backend Services run. The Gateway and the routes live in the release namespace. Empty = the release
-# namespace.
+# Where the backend Services run. The Gateway and the routes live in the release namespace; a route may name a Service
+# of another namespace only when that namespace allows it, so the chart renders a ReferenceGrant there. Empty = the
+# release namespace.
 services:
   namespace: prod
 
-# Backend Services (service name and port); the names are the Helm release names of the service charts.
+# Backend Services of the routes (service name and port); the names are the Helm release names of the service charts.
 backends:
+  markets: { service: markets, port: 8080 }
+  trading: { service: trading, port: 8080 }
+  marketData: { service: market-data, port: 8080 }
+  tenants: { service: tenants, port: 8080 }
+  payments: { service: payments, port: 8080 }
+  audit: { service: audit, port: 8080 }
+  paymentProvider: { service: payment-provider, port: 8080 }
   identity: { service: identity, port: 8080 }
+  # The web UI does not exist yet: "/" answers 500 until a Service of this name does.
+  web: { service: web, port: 8080 }
+
+# The routing table of the plan (section 6), one HTTPRoute per entry. Each rule names a class, which decides the
+# Middleware chain it gets, and its matches: a path prefix unless "type: Exact", for any method unless "method" is set.
+# When several matches fit a request, the most specific one wins: an exact path before a prefix, a longer prefix before
+# a shorter one, a match with a method before one without.
+#
+# Classes (README "Middlewares"):
+#   public          no token; no-store headers and the public rate limit
+#   static          no token; the public rate limit (the login pages' static files)
+#   web             no token; the public rate limit (the web UI)
+#   user            any valid token
+#   trading         any valid token, under the stricter rate limit (requirement 23)
+#   platform-admin  a valid token that carries the realm role platform-admin
+#   deny            403 for everybody
+# No class checks a tenant role (token contract v2, ADR-059): that role is a group of the token's one organization
+# ("organization.<alias>.groups"), a claim path with the alias in it, which oauth2-proxy cannot follow. The gateway
+# checks the token and the one realm role; each service checks the tenant role itself.
+# "backend: self" points a route at oauth2-proxy; only "deny" rules use it, so nothing ever reaches it that way.
+routes:
+  markets:
+    backend: markets
+    rules:
+      - class: user
+        matches:
+          - { path: /v1/markets }
+  trading:
+    backend: trading
+    rules:
+      - class: trading
+        matches:
+          - { path: /v1/trading }
+  market-data:
+    backend: marketData
+    rules:
+      - class: user
+        matches:
+          - { path: /v1/market-data }
+  tenants:
+    backend: tenants
+    rules:
+      # Creating and listing tenants.
+      - class: platform-admin
+        matches:
+          - { path: /v1/tenants, type: Exact }
+      # One tenant's invites, members and roles (/v1/tenants/{id}/...; tenants checks tenant-admin), the caller's own
+      # memberships (/v1/me...) and accepting an invite: a valid token without any organization is enough, since
+      # these are how a user joins one.
+      - class: user
+        matches:
+          - { path: /v1/tenants }
+          - { path: /v1/me }
+          - { path: /v1/invites }
+  payments:
+    backend: payments
+    rules:
+      # The provider's webhook carries no token; payments checks the provider's signature instead.
+      - class: public
+        matches:
+          - { path: /v1/webhooks/payment-provider, type: Exact, method: POST }
+      - class: user
+        matches:
+          - { path: /v1/deposits }
+          - { path: /v1/withdrawals }
+          - { path: /v1/webhooks }
+  audit:
+    backend: audit
+    rules:
+      # audit checks tenant-admin itself (token contract v2).
+      - class: user
+        matches:
+          - { path: /v1/audit }
+  payment-provider:
+    backend: paymentProvider
+    rules:
+      # The mock provider's payment pages; its /v1 API is for payments inside the cluster only.
+      - class: public
+        matches:
+          - { path: /checkout }
+  identity:
+    backend: identity
+    rules:
+      # What a browser needs for the login and registration pages of the realm chance.
+      - class: public
+        matches:
+          - { path: /realms/chance }
+      - class: static
+        matches:
+          - { path: /resources }
+  blocked:
+    backend: self
+    rules:
+      # Never public: the services' internal API, the Keycloak admin console and the master realm.
+      - class: deny
+        matches:
+          - { path: /v1/internal }
+          - { path: /admin }
+          - { path: /realms/master }
+  web:
+    backend: web
+    rules:
+      - class: web
+        matches:
+          - { path: / }
+
+# Traefik RateLimit per client address: on average this many requests per period, plus a burst. Every Traefik replica
+# counts on its own. Trading has the stricter limit (requirement 23).
+rateLimit:
+  api: { average: 50, period: 1s, burst: 100 }
+  trading: { average: 10, period: 1s, burst: 20 }
+  public: { average: 20, period: 1s, burst: 60 }
 
 # oauth2-proxy, the target of the ForwardAuth middlewares. It validates the bearer JWT (signature, issuer, audience,
 # expiry) against the identity provider's keys and compares the realm roles with the roles of the route class.

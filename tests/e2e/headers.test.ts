@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+
+import { send, tokenOf } from "../support/http.js";
+import { protectedCases, routeCases, tokenSpecFor } from "../support/table.js";
+
+const NO_STORE = "private, no-store";
+// The login pages' static files and the web UI carry no tenant data, so they may be cached.
+const apiAndPublic = routeCases.filter((c) => c.cls !== "static" && c.cls !== "web");
+const tokenFor = (cls: (typeof routeCases)[number]["cls"]) => {
+  const spec = tokenSpecFor(cls);
+  return spec && tokenOf(spec);
+};
+
+describe("Cache-Control: private, no-store (INF-02)", () => {
+  it.each(apiAndPublic)("on the answer of $method $path ($cls)", async (c) => {
+    const reply = await send({ method: c.method, path: c.path, token: tokenFor(c.cls) });
+    expect(reply.status).toBe(200);
+    expect(reply.headers["cache-control"]).toBe(NO_STORE);
+  });
+
+  it.each(protectedCases)("on the 401 of $method $path", async (c) => {
+    const reply = await send({ method: c.method, path: c.path });
+    expect(reply.status).toBe(401);
+    expect(reply.headers["cache-control"]).toBe(NO_STORE);
+  });
+
+  it("on the 403 of a token without the role", async () => {
+    const reply = await send({ path: "/v1/tenants", token: tokenOf({ groups: ["/tenant-admin"] }) });
+    expect(reply.status).toBe(403);
+    expect(reply.headers["cache-control"]).toBe(NO_STORE);
+  });
+});
+
+describe("X-Correlation-Id", () => {
+  it.each(apiAndPublic)("reaches the service on $method $path", async (c) => {
+    const id = "4c1e9a7b-0f3d-4e52-8b6a-d29f7e310c85";
+    const reply = await send({ method: c.method, path: c.path, token: tokenFor(c.cls), headers: { "x-correlation-id": id } });
+    expect(reply.status).toBe(200);
+    expect(reply.seen.headers["x-correlation-id"]).toBe(id);
+  });
+});
+
+describe("headers a client could use to pass for someone else", () => {
+  it("its own X-Forwarded-For and X-Real-Ip are not trusted, so the rate limit keys on its real address", async () => {
+    const reply = await send({
+      path: "/v1/me",
+      token: tokenOf({ groups: ["/trader"] }),
+      headers: { "x-forwarded-for": "198.51.100.23", "x-real-ip": "198.51.100.23" },
+    });
+    expect(reply.status).toBe(200);
+    expect(reply.seen.headers["x-forwarded-for"] ?? "").not.toContain("198.51.100.23");
+    expect(reply.seen.headers["x-real-ip"] ?? "").not.toContain("198.51.100.23");
+  });
+});

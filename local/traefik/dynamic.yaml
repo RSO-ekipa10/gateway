@@ -1,0 +1,204 @@
+# The routes, classes and middlewares of the local stack: the table of helm/values.yaml ("routes") written as Traefik
+# file-provider configuration. Each rule and priority is the one Traefik's Gateway API provider builds from the chart's
+# HTTPRoutes (v3.7.17, pkg/provider/kubernetes/gateway/httproute.go, buildMatchRule):
+#   exact path          Path("p")                          priority 100000
+#   path prefix         (Path("p") || PathPrefix("p/"))    priority 10000 + 100 for each character of p
+#   with a method       ... && Method("M")                 priority + 1000
+#   the prefix "/"      PathPrefix("/")                    priority 1
+#   and on every rule   the length of the host name + (the route's number of rules - the rule's index)
+# tests/drift/chart-and-local.test.ts renders the chart and fails when this file says anything else.
+http:
+  routers:
+    markets-user:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/markets") || PathPrefix("/v1/markets/"))'
+      priority: 11115
+      middlewares: [gateway-user]
+      service: markets
+
+    trading-trading:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/trading") || PathPrefix("/v1/trading/"))'
+      priority: 11115
+      middlewares: [gateway-trading]
+      service: trading
+
+    market-data-user:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/market-data") || PathPrefix("/v1/market-data/"))'
+      priority: 11515
+      middlewares: [gateway-user]
+      service: market-data
+
+    # tenants: the list of tenants (the exact path) is for platform-admin; below it, the caller's memberships and the
+    # invites need any valid token, and tenants checks tenant-admin itself.
+    tenants-platform-admin-list:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && Path("/v1/tenants")'
+      priority: 100016
+      middlewares: [gateway-platform-admin]
+      service: tenants
+    tenants-user-tenants:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/tenants") || PathPrefix("/v1/tenants/"))'
+      priority: 11115
+      middlewares: [gateway-user]
+      service: tenants
+    tenants-user-me:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/me") || PathPrefix("/v1/me/"))'
+      priority: 10615
+      middlewares: [gateway-user]
+      service: tenants
+    tenants-user-invites:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/invites") || PathPrefix("/v1/invites/"))'
+      priority: 11115
+      middlewares: [gateway-user]
+      service: tenants
+
+    # payments: the provider's webhook needs no token (payments checks its signature); the rest needs one.
+    payments-public-webhook:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && Path("/v1/webhooks/payment-provider") && Method("POST")'
+      priority: 101016
+      middlewares: [gateway-public]
+      service: payments
+    payments-user-deposits:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/deposits") || PathPrefix("/v1/deposits/"))'
+      priority: 11215
+      middlewares: [gateway-user]
+      service: payments
+    payments-user-withdrawals:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/withdrawals") || PathPrefix("/v1/withdrawals/"))'
+      priority: 11515
+      middlewares: [gateway-user]
+      service: payments
+    payments-user-webhooks:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/webhooks") || PathPrefix("/v1/webhooks/"))'
+      priority: 11215
+      middlewares: [gateway-user]
+      service: payments
+
+    audit-user:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/audit") || PathPrefix("/v1/audit/"))'
+      priority: 10915
+      middlewares: [gateway-user]
+      service: audit
+
+    payment-provider-public:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/checkout") || PathPrefix("/checkout/"))'
+      priority: 10915
+      middlewares: [gateway-public]
+      service: payment-provider
+
+    # identity: only what a browser needs for the login and registration pages.
+    identity-public-realm:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/realms/chance") || PathPrefix("/realms/chance/"))'
+      priority: 11416
+      middlewares: [gateway-public]
+      service: identity
+    identity-static-resources:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/resources") || PathPrefix("/resources/"))'
+      priority: 11015
+      middlewares: [gateway-static]
+      service: identity
+
+    # Never public: /v1/internal, the Keycloak admin console and the master realm. The deny chain answers 403 first;
+    # the service is oauth2-proxy, as in the chart, and nothing reaches it this way.
+    blocked-deny-internal:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/internal") || PathPrefix("/v1/internal/"))'
+      priority: 11215
+      middlewares: [gateway-deny]
+      service: gateway-oauth2-proxy
+    blocked-deny-admin:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/admin") || PathPrefix("/admin/"))'
+      priority: 10615
+      middlewares: [gateway-deny]
+      service: gateway-oauth2-proxy
+    blocked-deny-master:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/realms/master") || PathPrefix("/realms/master/"))'
+      priority: 11415
+      middlewares: [gateway-deny]
+      service: gateway-oauth2-proxy
+
+    # Whatever matches nothing else goes to the web UI.
+    web-web:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && PathPrefix("/")'
+      priority: 16
+      middlewares: [gateway-web]
+      service: web
+
+  middlewares:
+    # The building blocks of helm/templates/middlewares.yaml.
+    gateway-headers:
+      headers:
+        customResponseHeaders:
+          Cache-Control: private, no-store
+    gateway-rl-api:
+      rateLimit: { average: 50, period: 1s, burst: 100 }
+    gateway-rl-trading:
+      rateLimit: { average: 10, period: 1s, burst: 20 }
+    gateway-rl-public:
+      rateLimit: { average: 20, period: 1s, burst: 60 }
+    gateway-auth-user:
+      forwardAuth:
+        address: http://gateway-oauth2-proxy:4180/oauth2/auth
+        trustForwardHeader: false
+        authRequestHeaders: [Authorization]
+    gateway-auth-platform-admin:
+      forwardAuth:
+        address: http://gateway-oauth2-proxy:4180/oauth2/auth?allowed_groups=platform-admin
+        trustForwardHeader: false
+        authRequestHeaders: [Authorization]
+    # 192.0.2.1 is a documentation address no client ever has, so every request gets 403.
+    gateway-deny-all:
+      ipAllowList:
+        sourceRange: [192.0.2.1/32]
+
+    # One chain per class; the response headers come first, so the 401, 403 and 429 answers carry them too.
+    gateway-public:
+      chain:
+        middlewares: [gateway-headers, gateway-rl-public]
+    gateway-static:
+      chain:
+        middlewares: [gateway-rl-public]
+    gateway-web:
+      chain:
+        middlewares: [gateway-rl-public]
+    gateway-user:
+      chain:
+        middlewares: [gateway-headers, gateway-rl-api, gateway-auth-user]
+    gateway-trading:
+      chain:
+        middlewares: [gateway-headers, gateway-rl-trading, gateway-auth-user]
+    gateway-platform-admin:
+      chain:
+        middlewares: [gateway-headers, gateway-rl-api, gateway-auth-platform-admin]
+    gateway-deny:
+      chain:
+        middlewares: [gateway-headers, gateway-deny-all]
+
+  # One echo container per Service of the chart, on the chart's port, and oauth2-proxy for the deny routes.
+  services:
+    markets: { loadBalancer: { servers: [{ url: "http://markets:8080" }] } }
+    trading: { loadBalancer: { servers: [{ url: "http://trading:8080" }] } }
+    market-data: { loadBalancer: { servers: [{ url: "http://market-data:8080" }] } }
+    tenants: { loadBalancer: { servers: [{ url: "http://tenants:8080" }] } }
+    payments: { loadBalancer: { servers: [{ url: "http://payments:8080" }] } }
+    audit: { loadBalancer: { servers: [{ url: "http://audit:8080" }] } }
+    payment-provider: { loadBalancer: { servers: [{ url: "http://payment-provider:8080" }] } }
+    identity: { loadBalancer: { servers: [{ url: "http://identity:8080" }] } }
+    web: { loadBalancer: { servers: [{ url: "http://web:8080" }] } }
+    gateway-oauth2-proxy: { loadBalancer: { servers: [{ url: "http://gateway-oauth2-proxy:4180" }] } }

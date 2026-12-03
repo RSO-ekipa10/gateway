@@ -1,10 +1,10 @@
 # gateway
 
 The API gateway of **Chance**: the single public entry point of the cluster. It terminates TLS, checks the bearer
-token and the coarse role of each route, and routes by path prefix to the services. This is a configuration
-repository (Helm values and templates), not a service: there is no code to build, and the checks run on the rendered
-manifests. Decision record: ADR-034 (Traefik through the Gateway API, JWT checks by ForwardAuth; status Proposed,
-used as the working default).
+token and the coarse role of each route, limits the request rate, and routes by path prefix to the services. This is
+a configuration repository (Helm values and templates), not a service: there is no code to build, and the checks run
+on the rendered manifests and on a local copy of the gateway in Docker. Decision record: ADR-034 (Traefik through the
+Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working default).
 
 ## Parts
 
@@ -13,13 +13,80 @@ used as the working default).
 | Traefik Proxy v3 | The proxy and the only pod with a public address. Reads Gateway API and Traefik CRDs. | Official Traefik chart, values in [`helm/traefik-values.yaml`](helm/traefik-values.yaml); namespace `gateway` |
 | GatewayClass `traefik` | Created by the Traefik chart | Traefik chart |
 | Gateway | One Gateway, an `http` and an `https` listener, hostname from a value | [`helm/templates/gateway.yaml`](helm/templates/gateway.yaml) |
+| HTTPRoutes | One per service, path matches, one filter per rule: the Middleware chain of the rule's class | [`helm/templates/httproutes.yaml`](helm/templates/httproutes.yaml), the table in [`helm/values.yaml`](helm/values.yaml) |
+| Middlewares | Response headers, rate limits, token checks, deny-all, and one chain per route class | [`helm/templates/middlewares.yaml`](helm/templates/middlewares.yaml) |
 | oauth2-proxy | Target of the ForwardAuth middlewares: validates the bearer JWT and the role | [`helm/templates/oauth2-proxy.yaml`](helm/templates/oauth2-proxy.yaml) |
 | TLS objects | cert-manager Issuer (Let's Encrypt HTTP-01 through the Gateway, or self-signed) and Certificate | [`helm/templates/certificate.yaml`](helm/templates/certificate.yaml) |
+| ReferenceGrant | Lets the routes in `gateway` name Services of the services' namespace, each by name | [`helm/templates/referencegrant.yaml`](helm/templates/referencegrant.yaml) |
 | NetworkPolicy | Off by default: admits only Traefik to oauth2-proxy | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
 | Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
 
+```
+browser / provider
+      |  https
+      v
+Traefik (namespace gateway)  --ForwardAuth, token routes only-->  oauth2-proxy  (signing keys of the identity provider)
+      |  HTTPRoute -> Middleware chain -> Service
+      v
+markets, trading, market-data, tenants, payments, audit, payment-provider, identity, web   (namespace prod)
+```
+
 State: none. Everything is declared in the chart; the two secrets of oauth2-proxy are in the Secret `gateway-env`,
 and the certificate in the Secret `gateway-tls`.
+
+## Routes
+
+The routing table of the plan (section 6) and what the gateway checks on each route. The gateway is the coarse first
+line: it checks that a token is valid and, on the tenant list, that it carries the realm role `platform-admin`. Every
+service checks the token and the role again. No route checks a tenant role (token contract v2, ADR-059): that role is
+a group of the token's one organization (`organization.<alias>.groups`), a claim path that contains the alias, which
+oauth2-proxy cannot read, so tenants, markets, payments and audit enforce `tenant-admin` and `trader` themselves. The
+rules live in [`helm/values.yaml`](helm/values.yaml) under `routes`; where two matches fit a request, the more specific
+one wins (an exact path, then the longer prefix, then a match with a method).
+
+| Path | Method | Backend | Class | Who gets through |
+|---|---|---|---|---|
+| `/v1/tenants` (exact) | any | tenants | `platform-admin` | create and list tenants: the role `platform-admin` |
+| `/v1/tenants/...` | any | tenants | `user` | one tenant's invites, members and roles: any valid token (tenants checks `tenant-admin`) |
+| `/v1/me...`, `/v1/invites/...` | any | tenants | `user` | any valid token, also without an organization (accepting an invite is how a user gets one) |
+| `/v1/markets/...` | any | markets | `user` | any valid token (markets checks `trader` and `tenant-admin`) |
+| `/v1/trading/...` | any | trading | `trading` | any valid token, under the stricter rate limit |
+| `/v1/market-data/...` | any | market-data | `user` | any valid token |
+| `/v1/deposits/...`, `/v1/withdrawals/...` | any | payments | `user` | any valid token |
+| `/v1/webhooks/payment-provider` (exact) | `POST` | payments | `public` | no token; payments checks the provider's signature |
+| `/v1/webhooks/...` (any other) | any | payments | `user` | any valid token |
+| `/v1/audit/...` | any | audit | `user` | any valid token (audit checks `tenant-admin`) |
+| `/checkout/...` | any | payment-provider | `public` | the mock provider's payment pages |
+| `/realms/chance/...` | any | identity | `public` | login, registration and token endpoints for browsers |
+| `/resources/...` | any | identity | `static` | the login pages' static files |
+| `/v1/internal/...`, `/admin/...`, `/realms/master/...` | any | (none) | `deny` | nobody: always 403 |
+| `/` (anything else) | any | web | `web` | the web UI, public; the Service `web` is a placeholder until the UI exists |
+
+Never routed: the Keycloak admin console and the master realm, oauth2-proxy's own `/oauth2/...`, the trading Service's
+internal port 8081 and every service's health endpoints. A path that matches nothing goes to the web UI, which is why
+`/v1/internal` has a rule of its own: it answers 403 and never reaches a service.
+
+## Middlewares
+
+Building blocks: `headers` (`Cache-Control: private, no-store`, INF-02), `rl-api`, `rl-trading` and `rl-public`
+(Traefik RateLimit per client address, one per entry of `rateLimit`; trading's is the stricter one, REQ-23),
+`auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with `?allowed_groups=platform-admin`),
+and `deny-all` (an `ipAllowList` that admits only a reserved documentation address, so it answers 403 to everyone).
+
+Each class is one chain. The headers come first where a chain has them, so the 401, 403 and 429 answers of the later
+entries carry them too:
+
+| Class | Chain |
+|---|---|
+| `public` | headers, rl-public |
+| `static`, `web` | rl-public |
+| `user` | headers, rl-api, auth-user |
+| `trading` | headers, rl-trading, auth-user |
+| `platform-admin` | headers, rl-api, auth-platform-admin |
+| `deny` | headers, deny-all |
+
+A rule attaches its chain as one `ExtensionRef` filter (`group: traefik.io`, `kind: Middleware`), which Traefik reads
+through its Kubernetes CRD provider.
 
 ## The token check
 
@@ -37,8 +104,14 @@ when the answer is 2xx; any other answer goes back to the client.
 | `SKIP_CLAIMS_FROM_PROFILE_URL`, `EMAIL_DOMAINS` | `true`, `*` | no user-info call; no e-mail domain filter |
 | `CLIENT_SECRET`, `COOKIE_SECRET` | from the Secret `gateway-env` | required by oauth2-proxy although no login flow is used; never in values |
 
-Answers: `202` for a valid token with a listed role (or no role required), `401` for a missing or invalid token (bad
-signature, issuer, audience or expiry), `403` for a valid token without the role.
+The role a route needs is the query string of its ForwardAuth address: `/oauth2/auth?allowed_groups=platform-admin`,
+the one role class there is. Answers: `202` for a valid token with a listed role (or no role required), `401` for a
+missing or invalid token (bad signature, issuer, audience or expiry), `403` for a valid token without the role.
+
+**Checked** behind a real Traefik with exactly the settings the chart renders, a stub key set and tokens signed by the
+tests ([Local proof](#local-proof), `tests/e2e/auth.test.ts`): every expectation above holds, among them a trader's
+token on the platform-admin route (403), a token without `realm_access` on a user route (passes) and tokens with
+another issuer or audience, expired or malformed (401).
 
 An invalid token and a key set that cannot be fetched end the same way: oauth2-proxy logs the error, the request stays
 without a session and `/oauth2/auth` answers 401. So a status code cannot tell a bad token from an unreachable
@@ -62,17 +135,95 @@ Every image is pinned by tag and digest.
 |---|---|
 | Traefik Helm chart | 42.3.1 (2026-11-06), archive `sha256:984969e5...6218dcd` |
 | Traefik Proxy | v3.7.17, `sha256:f4bb143d...a86f5a` (the chart's appVersion) |
+| ExtensionRef filters | `group: traefik.io`, `kind: Middleware`, read through Traefik's CRD provider (`loadMiddlewares` in `pkg/provider/kubernetes/gateway/httproute.go`, v3.7.17) |
+| Route precedence in Traefik | an exact path, then the longer prefix, then a method (`buildMatchRule` in the same file: exact +100000, prefix +10000 and 100 per character, method +1000) |
+| ReferenceGrant | honoured for backends in another namespace (`isReferenceGranted` in the same file) |
 | oauth2-proxy | v7.15.6 (2026-11-05), `sha256:c3415e86...12048` |
 | busybox (smoke test) | 1.38.0 with digest, the same pin as the service charts |
 | Helm | v4.3.1, locally and in the pipeline |
+| kubeconform | v0.8.0 (in the pipeline its image `ghcr.io/yannh/kubeconform`, pinned by digest), Kubernetes schemas 1.35.0, the CRD schemas of github.com/datreeio/CRDs-catalog at commit `89c736bd` |
 | actionlint | 1.7.12, image pinned by digest |
+| Pipeline actions | pinned by commit SHA (checkout v7.0.1, setup-node v7.1.0, setup-helm v5.0.1, upload-artifact v7.0.2), the SHAs of the organization's `service-ci-cd.yml` |
 
 Sizes: one replica each; Traefik requests 50m and 64Mi, limit 128Mi; oauth2-proxy requests 10m and 32Mi, limit 64Mi.
 The schema allows at most two oauth2-proxy replicas (a high-availability demo); the Traefik replicas are set in
 `traefik-values.yaml`.
 
+## Local checks
+
+No cluster is needed. Helm 4 and kubeconform v0.8.0 render the chart and check every object against the schemas of
+Kubernetes, the Gateway API and Traefik; the tests need Node.js 24, and the stack tests a Docker daemon.
+
+```bash
+helm lint helm --namespace gateway --strict --values helm/values-prod.yaml
+helm template gateway helm --namespace gateway --values helm/values-prod.yaml \
+  | kubeconform -strict -summary -kubernetes-version 1.35.0 -schema-location default \
+    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/89c736bdde38b5fecd0f8436ec5f3aa3679a3b86/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+npm ci
+npm run lint && npm run typecheck
+npm test     # the drift tests: the chart rendered by Helm against local/ (Helm, no Docker)
+```
+
+Run the render with `values-dev.yaml` too, and once for the Traefik chart with this repository's values (`helm template
+traefik traefik --repo https://traefik.github.io/charts --version 42.3.1 --namespace gateway --values
+helm/traefik-values.yaml`, into the same kubeconform). `values.schema.json` refuses an unknown key (so no
+`clientSecret`), an extra environment name with SECRET, PASSWORD, TOKEN, PRIVATE or CREDENTIAL in it, an image without
+a digest, a malformed host name, more than two oauth2-proxy replicas, a route class that does not exist and a path
+that does not start with `/`.
+
+`local/` holds the gateway as Docker Compose runs it: the chart's Traefik and oauth2-proxy with a stub identity
+provider and one echo container per backend. Its routes are written as Traefik file-provider configuration
+(`local/traefik/dynamic.yaml`), with the rules and priorities Traefik's Gateway API provider computes from the chart's
+HTTPRoutes. `tests/drift/chart-and-local.test.ts` renders the chart with the default, dev and prod values and fails
+when the routes, their priorities, the Middlewares, oauth2-proxy's settings or the image pins of `local/` differ.
+
+## Local proof
+
+`local/compose.yaml` runs the chart's Traefik (v3.7.17) and oauth2-proxy (v7.15.6), the same digests and settings, in
+front of one echo container per backend Service (`traefik/whoami` v1.12.0, named like the chart's Services, on port
+8080), so a test sees which backend answered and what it received. A stub identity provider (BusyBox `httpd`) serves the
+public key of a key pair made for each run, and a discovery document, at Keycloak's paths; the tests sign their tokens
+with the private key. There is no cluster and no Keycloak.
+
+```bash
+npm run test:e2e    # starts the stack, runs the tests, removes every container (needs a Docker daemon)
+npm run stack:down  # removes what a killed run left behind (the containers gw-e2e-*)
+```
+
+| Test file | What it shows |
+|---|---|
+| `tests/e2e/routing.test.ts` | Every prefix of the plan's table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; paths that only look like a prefix reach no service; another host name matches nothing |
+| `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
+| `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service |
+| `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted |
+| `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header, the same flood on another API route does not, and the limit fills up again |
+| `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
+
+Out of reach without a cluster: the Gateway API objects and Traefik's own translation of them (the drift tests compare
+with its formula), TLS with cert-manager and the HTTP to HTTPS redirect, the NetworkPolicy, the probes and the smoke
+test. The tokens carry the claims of the realm file (`realm_access.roles`, the audience `chance`, the organization's
+groups) but are not issued by Keycloak.
+
+## Pipeline
+
+`.github/workflows/ci-cd.yml` runs on every pull request, every push to `main` and on a manual run. Its job
+`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false` and `namespace: gateway`; its job
+`chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml) for what the shared workflow does not check. On a
+push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules` passed.
+
+| Check | Steps |
+|---|---|
+| `pipeline / test` | workflow lint, Helm 4, `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
+| `chart-rules / test` | workflow lint, `npm ci`, ESLint, `tsc`, `helm lint --strict` with the default, dev and prod values, kubeconform with the Gateway API and Traefik schemas on this chart (dev, prod) and on the Traefik chart with `traefik-values.yaml`, the `helm test` hook, the drift tests |
+| `chart-rules / e2e` | `npm ci`, the tests against the Docker stack, the removal of leftover containers, the reports and logs kept for 7 days |
+
 ## Not done yet
 
+- **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
+  `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
+
+- **Web UI.** `/` goes to a Service `web` (port 8080) that does not exist yet; the route answers 500 until the UI is
+  built and its Service has that name (`backends.web` in `helm/values.yaml`).
 - **Organization secret.** `GATEWAY_ENV` is not created; the pipeline turns it into the Secret `gateway-env`, which
   holds the two oauth2-proxy secrets, and a hash of it into the Pod annotation `checksum/app-env` (value
   `podAnnotations`), so oauth2-proxy restarts when the secrets change.
@@ -81,10 +232,23 @@ The schema allows at most two oauth2-proxy replicas (a high-availability demo); 
   namespace `gateway` and the Pods of its own namespace, but not oauth2-proxy yet. The `helm test` cannot show a
   blocked key fetch: a request without a token is refused with 401 without any key, and so is a token whose keys
   cannot be fetched.
+- **What only a cluster can prove** ("Local proof"): Traefik's own translation of the Gateway API objects,
+  cert-manager, the redirect, the NetworkPolicy, the probes and `helm test`. They are the first things to check after
+  the first install.
 
 ## Known limits and open points
+
+- The `e2e` job pulls four public images (Traefik, oauth2-proxy, BusyBox, whoami) without logging in, so a registry's
+  rate limit on a shared runner address can fail a run; running it again fixes that.
+
+- Auth fails closed when oauth2-proxy is down, by construction: Traefik's ForwardAuth answers 5xx when it cannot reach
+  its address and has no switch to let requests through, and every protected chain ends in an `auth-*` entry (the
+  tests prove the 401 without a token on every protected route). No test stops the oauth2-proxy container and looks.
 
 - The `helm test` on the HTTPS listener checks only that HTTP redirects (301); the rest is to be checked by hand on the
   HTTPS listener after the first install.
 - The services' namespace `prod` follows the plan's checklist (one namespace per environment holding all services);
   `services.namespace` changes it.
+- RateLimit counts per client address and per Traefik replica; `externalTrafficPolicy: Local` keeps the client
+  address on AKS. Behind a proxy Traefik does not trust, the address is the proxy's.
+- Cache rules for the web UI (`index.html` not cached, hashed files cached long) belong to the web UI, not here.
