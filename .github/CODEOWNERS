@@ -1,3 +1,6 @@
 # The pipeline and the chart change what runs at the edge of prod: both team members own them.
 /.github/ @radov02 @DominikkMaximus
 /helm/ @radov02 @DominikkMaximus
+# The tests and the local stack are the proof of the routes and roles, so they are owned the same way.
+/tests/ @radov02 @DominikkMaximus
+/local/ @radov02 @DominikkMaximus

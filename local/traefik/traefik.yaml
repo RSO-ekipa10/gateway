@@ -1,0 +1,29 @@
+# Static configuration of the local stack: the chart's Traefik (helm/traefik-values.yaml) as far as it goes without
+# Kubernetes. The Gateway API provider needs an API server, so the routes come from the file provider (dynamic.yaml)
+# instead. HTTP only: TLS, the redirect and cert-manager need a cluster (README "Local proof").
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  # The container port of the chart's entry point "web".
+  web:
+    address: ":8000"
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yaml
+    watch: false
+
+# JSON access log without headers or query parameters, as in the chart, so no Authorization header is ever written.
+accessLog:
+  format: json
+  fields:
+    headers:
+      defaultMode: drop
+    queryParameters:
+      defaultMode: drop
+
+log:
+  format: json
+  level: INFO

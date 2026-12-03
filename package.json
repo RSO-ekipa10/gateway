@@ -1,0 +1,26 @@
+{
+  "name": "gateway",
+  "description": "Tests of the Chance API gateway: the Helm chart's routes compared with a local Traefik stack, and requests against that stack in Docker. The gateway itself is the chart in helm/.",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts --maxWorkers=1",
+    "stack:down": "node local/down.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.2",
+    "eslint": "^10.14.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.72.1",
+    "vitest": "^5.1.0",
+    "yaml": "^2.9.1"
+  }
+}

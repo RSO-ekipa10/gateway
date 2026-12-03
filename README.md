@@ -3,8 +3,8 @@
 The API gateway of **Chance**: the single public entry point of the cluster. It terminates TLS, checks the bearer
 token and the coarse role of each route, limits the request rate, and routes by path prefix to the services. This is
 a configuration repository (Helm values and templates), not a service: there is no code to build, and the checks run
-on the rendered manifests. Decision record: ADR-034 (Traefik through the Gateway API, JWT checks by ForwardAuth; status Proposed,
-used as the working default).
+on the rendered manifests and on a local copy of the gateway in Docker. Decision record: ADR-034 (Traefik through the
+Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working default).
 
 ## Parts
 
@@ -141,6 +141,34 @@ Every image is pinned by tag and digest.
 Sizes: one replica each; Traefik requests 50m and 64Mi, limit 128Mi; oauth2-proxy requests 10m and 32Mi, limit 64Mi.
 The schema allows at most two oauth2-proxy replicas (a high-availability demo); the Traefik replicas are set in
 `traefik-values.yaml`.
+
+## Local checks
+
+No cluster is needed. Helm 4 and kubeconform v0.8.0 render the chart and check every object against the schemas of
+Kubernetes, the Gateway API and Traefik; the tests need Node.js 24, and the stack tests a Docker daemon.
+
+```bash
+helm lint helm --namespace gateway --strict --values helm/values-prod.yaml
+helm template gateway helm --namespace gateway --values helm/values-prod.yaml \
+  | kubeconform -strict -summary -kubernetes-version 1.35.0 -schema-location default \
+    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/89c736bdde38b5fecd0f8436ec5f3aa3679a3b86/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+npm ci
+npm run lint && npm run typecheck
+npm test     # the drift tests: the chart rendered by Helm against local/ (Helm, no Docker)
+```
+
+Run the render with `values-dev.yaml` too, and once for the Traefik chart with this repository's values (`helm template
+traefik traefik --repo https://traefik.github.io/charts --version 42.3.1 --namespace gateway --values
+helm/traefik-values.yaml`, into the same kubeconform). `values.schema.json` refuses an unknown key (so no
+`clientSecret`), an extra environment name with SECRET, PASSWORD, TOKEN, PRIVATE or CREDENTIAL in it, an image without
+a digest, a malformed host name, more than two oauth2-proxy replicas, a route class that does not exist and a path
+that does not start with `/`.
+
+`local/` holds the gateway as Docker Compose runs it: the chart's Traefik and oauth2-proxy with a stub identity
+provider and one echo container per backend. Its routes are written as Traefik file-provider configuration
+(`local/traefik/dynamic.yaml`), with the rules and priorities Traefik's Gateway API provider computes from the chart's
+HTTPRoutes. `tests/drift/chart-and-local.test.ts` renders the chart with the default, dev and prod values and fails
+when the routes, their priorities, the Middlewares, oauth2-proxy's settings or the image pins of `local/` differ.
 
 ## Not done yet
 

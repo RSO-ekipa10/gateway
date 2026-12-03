@@ -1,0 +1,132 @@
+import { spawnSync } from "node:child_process";
+import { beforeAll, describe, expect, it } from "vitest";
+import { parseAllDocuments } from "yaml";
+
+import { ROOT, chartRouters, hostless, localMiddlewares, localRouters, readYaml, render } from "../support/chart.js";
+import type { Doc } from "../support/chart.js";
+
+// The local stack (local/) shows that the routes and checks work; these tests show that what it runs is the chart and
+// not a copy that drifted away. Helm renders the chart, local/ is read from its files, nothing is generated.
+
+const variants: [string, string[]][] = [
+  ["default values", []],
+  ["values-dev.yaml", ["-f", "helm/values-dev.yaml"]],
+  ["values-prod.yaml", ["-f", "helm/values-prod.yaml"]],
+];
+const rendered = new Map<string, Doc[]>();
+const docsOf = (variant: string): Doc[] => rendered.get(variant) ?? [];
+
+beforeAll(() => {
+  for (const [name, args] of variants) rendered.set(name, render(args));
+});
+
+describe("the routing table", () => {
+  it.each(variants.map(([name]) => name))("%s: every match, its chain and its backend are the local stack's", (variant) => {
+    expect(hostless(chartRouters(docsOf(variant)))).toEqual(hostless(localRouters()));
+  });
+
+  it("reaches every Service of the plan's routing table", () => {
+    const services = new Set(localRouters().map((router) => router.backend.split(":")[0]));
+    for (const service of ["markets", "trading", "market-data", "tenants", "payments", "audit", "payment-provider", "identity", "web"]) {
+      expect(services, service).toContain(service);
+    }
+  });
+
+  it("is the same rule by rule, priorities included, as Traefik builds it from the chart (default values)", () => {
+    expect(localRouters()).toEqual(chartRouters(docsOf("default values")));
+  });
+});
+
+describe("middlewares", () => {
+  // The chart lists a chain's members as {name}, the file provider as plain names; oauth2-proxy is a Service of the
+  // namespace in the cluster and a Compose service name locally.
+  const comparable = (spec: Doc): Doc => {
+    const copy = structuredClone(spec);
+    if (copy["chain"]) copy["chain"]["middlewares"] = copy["chain"]["middlewares"].map((member: Doc | string) => (typeof member === "string" ? member : member["name"]));
+    if (copy["forwardAuth"]) copy["forwardAuth"]["address"] = String(copy["forwardAuth"]["address"]).replace(".gateway.svc", "");
+    return copy;
+  };
+
+  it("are the same, by name and setting, with the chains in the same order", () => {
+    const chart = Object.fromEntries(
+      docsOf("default values")
+        .filter((doc) => doc["kind"] === "Middleware")
+        .map((doc) => [doc["metadata"]["name"], comparable(doc["spec"])]),
+    );
+    const local = Object.fromEntries(Object.entries(localMiddlewares()).map(([name, spec]) => [name, comparable(spec)]));
+    expect(Object.keys(local).sort()).toEqual(Object.keys(chart).sort());
+    expect(local).toEqual(chart);
+  });
+
+  it("put the response headers before every check, so 401, 403 and 429 carry them", () => {
+    for (const [name, spec] of Object.entries(localMiddlewares())) {
+      const members: string[] = spec["chain"]?.["middlewares"] ?? [];
+      if (!members.includes("gateway-headers")) continue;
+      expect(members.indexOf("gateway-headers"), name).toBeLessThan(members.findIndex((member) => /rl-|auth-|deny-/.test(member)));
+    }
+  });
+});
+
+describe("oauth2-proxy", () => {
+  const compose = (): Doc => readYaml("local/compose.yaml");
+
+  it("runs with the settings of the chart's ConfigMap; only the identity provider's address differs", () => {
+    const configMap = docsOf("default values").find((doc) => doc["kind"] === "ConfigMap" && doc["metadata"]["name"] === "gateway-oauth2-proxy");
+    const chart: Record<string, string> = { ...configMap?.["data"] };
+    for (const key of ["OAUTH2_PROXY_OIDC_JWKS_URL", "OAUTH2_PROXY_REDEEM_URL"]) {
+      chart[key] = (chart[key] ?? "").replace("http://identity.prod.svc:8080", "http://idp:8080");
+    }
+    const { OAUTH2_PROXY_CLIENT_SECRET: clientSecret, OAUTH2_PROXY_COOKIE_SECRET: cookieSecret, ...settings } = compose()["services"]["gateway-oauth2-proxy"]["environment"];
+    // The two secrets come from the Secret gateway-env in the cluster and from each test run here.
+    expect(clientSecret).toMatch(/^\$\{OAUTH2_PROXY_CLIENT_SECRET:\?/);
+    expect(cookieSecret).toMatch(/^\$\{OAUTH2_PROXY_COOKIE_SECRET:\?/);
+    expect(settings).toEqual(chart);
+  });
+
+  it("uses the chart's image, tag and digest", () => {
+    expect(compose()["services"]["gateway-oauth2-proxy"]["image"]).toBe(readYaml("helm/values.yaml")["auth"]["image"]);
+  });
+
+  it("gets every Pod annotation once: the pipeline's, auth.podAnnotations, and checksum/config only from the chart", () => {
+    const helm = spawnSync(
+      "helm",
+      [
+        "template", "gateway", "helm", "--namespace", "gateway", "-f", "helm/values-prod.yaml",
+        "--set-string", "podAnnotations.checksum/app-env=7e3d91c0",
+        "--set-string", "podAnnotations.checksum/config=from-the-pipeline",
+        "--set-string", "auth.podAnnotations.checksum/config=from-auth",
+        "--set-string", "auth.podAnnotations.checksum/app-env=from-auth",
+        "--set-string", "auth.podAnnotations.team=chance",
+      ],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    expect(helm.status, helm.stderr).toBe(0);
+    // Parsed with unique keys enforced: a repeated annotation is an error here, not a value that silently wins.
+    const docs = parseAllDocuments(helm.stdout);
+    for (const doc of docs) expect(doc.errors.map((error) => error.message)).toEqual([]);
+    const deployment = docs.map((doc) => doc.toJS() as Doc).find((doc) => doc?.["kind"] === "Deployment" && doc["metadata"]["name"] === "gateway-oauth2-proxy");
+    const annotations: Record<string, string> = deployment?.["spec"]["template"]["metadata"]["annotations"];
+    expect(annotations["checksum/config"]).toMatch(/^[0-9a-f]{16}$/);
+    expect(annotations["checksum/app-env"]).toBe("7e3d91c0");
+    expect(annotations["team"]).toBe("chance");
+  });
+});
+
+describe("Traefik and the backends", () => {
+  it("run the Traefik of the chart values, tag and digest", () => {
+    const { tag, digest } = readYaml("helm/traefik-values.yaml")["image"];
+    expect(readYaml("local/compose.yaml")["services"]["traefik"]["image"]).toBe(`traefik:${tag}@${digest}`);
+  });
+
+  it("have one echo container per backend Service, with its name and port", () => {
+    const backends = readYaml("helm/values.yaml")["backends"] as Record<string, { service: string; port: number }>;
+    const services = readYaml("local/compose.yaml")["services"] as Doc;
+    for (const { service, port } of Object.values(backends)) {
+      expect(services[service]?.["command"], service).toEqual(["--port", String(port), "--name", service]);
+    }
+  });
+
+  it("serve the stub identity provider from the image of the chart's smoke test", () => {
+    expect(readYaml("local/compose.yaml")["services"]["idp"]["image"]).toBe(readYaml("helm/values.yaml")["smokeTest"]["image"]);
+  });
+});

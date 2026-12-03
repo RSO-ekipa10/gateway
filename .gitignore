@@ -11,3 +11,8 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Dependencies, test reports and what a local stack run leaves behind
+node_modules/
+reports/
+.run/
