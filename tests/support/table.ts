@@ -1,7 +1,7 @@
 import type { TokenSpec } from "./tokens.js";
 
 /** The route classes of helm/values.yaml: what a request needs to get through the gateway. */
-export type RouteClass = "public" | "static" | "web" | "user" | "trading" | "platform-admin";
+export type RouteClass = "public" | "static" | "web" | "user" | "trading" | "platform-admin" | "tenant-create";
 
 export interface RouteCase {
   label: string;
@@ -50,10 +50,11 @@ export const routeCases: RouteCase[] = [
   { label: "resolve a market", method: "POST", path: `${MARKET}/resolve`, cls: "user", backend: "markets" },
   { label: "place an order", method: "POST", path: "/v1/trading/orders", cls: "trading", backend: "trading" },
   { label: "read prices", method: "GET", path: "/v1/market-data/prices", cls: "user", backend: "market-data" },
-  { label: "create a tenant", method: "POST", path: "/v1/tenants", cls: "platform-admin", backend: "tenants" },
+  { label: "create a tenant", method: "POST", path: "/v1/tenants", cls: "tenant-create", backend: "tenants" },
   { label: "list tenants", method: "GET", path: "/v1/tenants", cls: "platform-admin", backend: "tenants" },
   { label: "invite a member", method: "POST", path: "/v1/tenants/acme/invites", cls: "user", backend: "tenants" },
   { label: "list members", method: "GET", path: "/v1/tenants/acme/members", cls: "user", backend: "tenants" },
+  { label: "suspend a tenant", method: "POST", path: "/v1/tenants/acme/suspend", cls: "user", backend: "tenants" },
   { label: "change a role", method: "PUT", path: "/v1/tenants/acme/members/u-1/role", cls: "user", backend: "tenants" },
   { label: "who am I", method: "GET", path: "/v1/me", cls: "user", backend: "tenants" },
   { label: "accept an invite", method: "POST", path: "/v1/invites/K7QM-2XRT/accept", cls: "user", backend: "tenants" },
@@ -75,7 +76,7 @@ export const routeCases: RouteCase[] = [
 /** The least a token needs for a class: none for the public ones. */
 export function tokenSpecFor(cls: RouteClass): TokenSpec | undefined {
   if (cls === "platform-admin") return { roles: ["platform-admin"] };
-  if (cls === "user" || cls === "trading") return { groups: ["/trader"] };
+  if (cls === "user" || cls === "trading" || cls === "tenant-create") return { groups: ["/trader"] };
   return undefined;
 }
 

@@ -8,6 +8,11 @@ tls:
     acme:
       server: https://acme-v02.api.letsencrypt.org/directory
 
+# Creating tenants: 5 an hour per client address and per Traefik replica (the default refills every 10 s for the local
+# stack's tests).
+rateLimit:
+  tenant-create: { average: 5, period: 60m, burst: 5 }
+
 auth:
   replicaCount: 1
   resources:
