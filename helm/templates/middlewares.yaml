@@ -32,6 +32,7 @@ and 429 answers of the later entries carry them too.
   "user" (list "strip-identity" "headers" "rl-api" "auth-user")
   "trading" (list "strip-identity" "headers" "rl-trading" "auth-user")
   "platform-admin" (list "strip-identity" "headers" "rl-api" "auth-platform-admin")
+  "tenant-create" (list "strip-identity" "headers" "rl-api" "auth-user" "rl-tenant-create")
   "deny" (list "strip-identity" "headers" "deny-all")
 -}}
 {{- range $name, $spec := $blocks }}

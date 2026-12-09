@@ -30,19 +30,32 @@ http:
       middlewares: [gateway-user]
       service: market-data
 
-    # tenants: the list of tenants (the exact path, with or without the slash) is for platform-admin; below it, the
-    # caller's memberships and the invites need any valid token, and tenants checks tenant-admin itself.
+    # tenants: listing tenants (the exact path, with or without the slash) is for platform-admin; creating one needs any
+    # valid token under the rate limit tenant-create; below it, the caller's memberships and the invites need any valid
+    # token, and tenants checks tenant-admin (and platform-admin for suspending) itself.
     tenants-platform-admin-list:
       entryPoints: [web]
-      rule: 'Host("chance.example") && Path("/v1/tenants")'
-      priority: 100016
+      rule: 'Host("chance.example") && Path("/v1/tenants") && Method("GET")'
+      priority: 101017
       middlewares: [gateway-platform-admin]
       service: tenants
     tenants-platform-admin-list-slash:
       entryPoints: [web]
-      rule: 'Host("chance.example") && Path("/v1/tenants/")'
-      priority: 100016
+      rule: 'Host("chance.example") && Path("/v1/tenants/") && Method("GET")'
+      priority: 101017
       middlewares: [gateway-platform-admin]
+      service: tenants
+    tenants-tenant-create:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && Path("/v1/tenants") && Method("POST")'
+      priority: 101016
+      middlewares: [gateway-tenant-create]
+      service: tenants
+    tenants-tenant-create-slash:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && Path("/v1/tenants/") && Method("POST")'
+      priority: 101016
+      middlewares: [gateway-tenant-create]
       service: tenants
     tenants-user-tenants:
       entryPoints: [web]
@@ -172,6 +185,8 @@ http:
       rateLimit: { average: 10, period: 1s, burst: 20 }
     gateway-rl-public:
       rateLimit: { average: 20, period: 1s, burst: 60 }
+    gateway-rl-tenant-create:
+      rateLimit: { average: 5, period: 10s, burst: 5 }
     gateway-auth-user:
       forwardAuth:
         address: http://gateway-oauth2-proxy:4180/oauth2/auth
@@ -207,6 +222,9 @@ http:
     gateway-platform-admin:
       chain:
         middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-api, gateway-auth-platform-admin]
+    gateway-tenant-create:
+      chain:
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-api, gateway-auth-user, gateway-rl-tenant-create]
     gateway-deny:
       chain:
         middlewares: [gateway-strip-identity, gateway-headers, gateway-deny-all]

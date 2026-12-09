@@ -46,8 +46,9 @@ one wins (an exact path, then the longer prefix, then a match with a method).
 
 | Path | Method | Backend | Class | Who gets through |
 |---|---|---|---|---|
-| `/v1/tenants`, `/v1/tenants/` (exact) | any | tenants | `platform-admin` | create and list tenants: the role `platform-admin` |
-| `/v1/tenants/...` | any | tenants | `user` | one tenant's invites, members and roles: any valid token (tenants checks `tenant-admin`) |
+| `/v1/tenants`, `/v1/tenants/` (exact) | GET | tenants | `platform-admin` | list tenants: the role `platform-admin` |
+| `/v1/tenants`, `/v1/tenants/` (exact) | POST | tenants | `tenant-create` | create a tenant: any valid token (tenants checks the verified address and its own limits), under the rate limit `rl-tenant-create` |
+| `/v1/tenants/...` | any | tenants | `user` | one tenant's invites, members and roles, and suspending or reactivating it: any valid token (tenants checks `tenant-admin` or `platform-admin`) |
 | `/v1/me...`, `/v1/invites/...` | any | tenants | `user` | any valid token, also without an organization (accepting an invite is how a user gets one) |
 | `/v1/markets/...` | any | markets | `user` | any valid token (markets checks `trader` and `tenant-admin`) |
 | `/v1/trading/...` | any | trading | `trading` | any valid token, under the stricter rate limit |
@@ -71,8 +72,9 @@ internal port 8081 and every service's health endpoints. A path that matches not
 Building blocks: `strip-identity` (deletes the request headers that name a caller, `X-Auth-Request-` and
 `X-Forwarded-` followed by `User`, `Email`, `Groups`, `Preferred-Username` or `Access-Token`; a headers Middleware
 deletes a request header it sets to an empty value), `headers` (`Cache-Control: private, no-store`, INF-02), `rl-api`,
-`rl-trading` and `rl-public` (Traefik RateLimit per client address, one per entry of `rateLimit`; trading's is the
-stricter one, REQ-23), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
+`rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per client address, one per entry of `rateLimit`;
+trading's is the stricter one, REQ-23; creating tenants is 5 an hour in prod and refills every 10 s in the default
+values, so the local stack's tests can see it), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
 `?allowed_groups=platform-admin`), and `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
 so it answers 403 to everyone).
 
@@ -87,6 +89,7 @@ header from a client (the gateway sets none itself); then the response headers w
 | `user` | strip-identity, headers, rl-api, auth-user |
 | `trading` | strip-identity, headers, rl-trading, auth-user |
 | `platform-admin` | strip-identity, headers, rl-api, auth-platform-admin |
+| `tenant-create` | strip-identity, headers, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count) |
 | `deny` | strip-identity, headers, deny-all |
 
 A rule attaches its chain as one `ExtensionRef` filter (`group: traefik.io`, `kind: Middleware`), which Traefik reads
@@ -203,7 +206,7 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 | `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
 | `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision |
-| `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header, the same flood on another API route does not, and the limit fills up again |
+| `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header, the same flood on another API route does not, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
 
 What the proof found, each fixed in the chart and kept by a test:

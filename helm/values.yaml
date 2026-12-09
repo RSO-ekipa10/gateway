@@ -95,13 +95,20 @@ routes:
   tenants:
     backend: tenants
     rules:
-      # Creating and listing tenants. The path with a trailing slash is listed as well: "/v1/tenants/" would otherwise
-      # fall to the prefix rule below, which any valid token passes (found by tests/e2e/routing.test.ts).
+      # Listing tenants. The path with a trailing slash is listed as well: "/v1/tenants/" would otherwise fall to the
+      # prefix rule below, which any valid token passes (found by tests/e2e/routing.test.ts).
       - class: platform-admin
         matches:
-          - { path: /v1/tenants, type: Exact }
-          - { path: /v1/tenants/, type: Exact }
-      # One tenant's invites, members and roles (/v1/tenants/{id}/...; tenants checks tenant-admin), the caller's own
+          - { path: /v1/tenants, type: Exact, method: GET }
+          - { path: /v1/tenants/, type: Exact, method: GET }
+      # Creating a tenant: any valid token (tenants checks the verified address and its own limits), under a rate
+      # limit of its own. Another method on the exact path falls to the prefix rule, and tenants answers it.
+      - class: tenant-create
+        matches:
+          - { path: /v1/tenants, type: Exact, method: POST }
+          - { path: /v1/tenants/, type: Exact, method: POST }
+      # One tenant's invites, members and roles (/v1/tenants/{id}/...; tenants checks tenant-admin, and platform-admin
+      # for suspending and reactivating), the caller's own
       # memberships (/v1/me...) and accepting an invite: a valid token without any organization is enough, since
       # these are how a user joins one.
       - class: user
@@ -162,11 +169,15 @@ routes:
           - { path: / }
 
 # Traefik RateLimit per client address: on average this many requests per period, plus a burst. Every Traefik replica
-# counts on its own. Trading has the stricter limit (requirement 23).
+# counts on its own. Trading has the stricter limit (requirement 23). tenant-create counts only signed-in creations
+# (it comes after the token check), so a script cannot create tenants in a loop; values-prod.yaml makes it 5 an hour.
+# The short period here lets the local stack's tests see it refill. One address can be a whole NAT, so tenants keeps
+# exact limits of its own.
 rateLimit:
   api: { average: 50, period: 1s, burst: 100 }
   trading: { average: 10, period: 1s, burst: 20 }
   public: { average: 20, period: 1s, burst: 60 }
+  tenant-create: { average: 5, period: 10s, burst: 5 }
 
 # oauth2-proxy, the target of the ForwardAuth middlewares. It validates the bearer JWT (signature, issuer, audience,
 # expiry) against the identity provider's keys and compares the realm roles with the roles of the route class.

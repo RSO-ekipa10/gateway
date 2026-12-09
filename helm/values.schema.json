@@ -148,7 +148,8 @@
       "required": [
         "api",
         "trading",
-        "public"
+        "public",
+        "tenant-create"
       ],
       "properties": {
         "api": {
@@ -158,6 +159,9 @@
           "$ref": "#/definitions/limit"
         },
         "public": {
+          "$ref": "#/definitions/limit"
+        },
+        "tenant-create": {
           "$ref": "#/definitions/limit"
         }
       }
@@ -390,6 +394,7 @@
                   "user",
                   "trading",
                   "platform-admin",
+                  "tenant-create",
                   "deny"
                 ]
               },

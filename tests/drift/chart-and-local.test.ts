@@ -76,7 +76,7 @@ describe("identity headers a client sends", () => {
     expect(strip?.["spec"]["headers"]["customRequestHeaders"]).toEqual(Object.fromEntries(IDENTITY_HEADERS.map((name) => [name, ""])));
     const chains = middlewares.filter((doc) => doc["spec"]["chain"]);
     expect(chains.map((doc) => doc["metadata"]["name"]).sort()).toEqual(
-      ["deny", "platform-admin", "public", "static", "trading", "user", "web"].map((cls) => `gateway-${cls}`),
+      ["deny", "platform-admin", "public", "static", "tenant-create", "trading", "user", "web"].map((cls) => `gateway-${cls}`),
     );
     for (const chain of chains) expect(chain["spec"]["chain"]["middlewares"][0]["name"], chain["metadata"]["name"]).toBe("gateway-strip-identity");
   });
