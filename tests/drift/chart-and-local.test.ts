@@ -129,11 +129,33 @@ describe("oauth2-proxy", () => {
     for (const key of ["OAUTH2_PROXY_OIDC_JWKS_URL", "OAUTH2_PROXY_REDEEM_URL"]) {
       chart[key] = (chart[key] ?? "").replace("http://identity.prod.svc:8080", "http://idp:8080");
     }
-    const { OAUTH2_PROXY_CLIENT_SECRET: clientSecret, OAUTH2_PROXY_COOKIE_SECRET: cookieSecret, ...settings } = compose()["services"]["gateway-oauth2-proxy"]["environment"];
-    // The two secrets come from the Secret gateway-env in the cluster and from each test run here.
-    expect(clientSecret).toMatch(/^\$\{OAUTH2_PROXY_CLIENT_SECRET:\?/);
-    expect(cookieSecret).toMatch(/^\$\{OAUTH2_PROXY_COOKIE_SECRET:\?/);
-    expect(settings).toEqual(chart);
+    expect(compose()["services"]["gateway-oauth2-proxy"]["environment"]).toEqual(chart);
+  });
+
+  it.each(variants.map(([name]) => name))("%s: reads its two secrets from files of the mounted Secret, never from the environment", (variant) => {
+    const files = {
+      OAUTH2_PROXY_CLIENT_SECRET_FILE: "/run/secrets/app/OAUTH2_PROXY_CLIENT_SECRET",
+      OAUTH2_PROXY_COOKIE_SECRET_FILE: "/run/secrets/app/OAUTH2_PROXY_COOKIE_SECRET",
+    };
+    const docs = docsOf(variant);
+    const settings: Record<string, string> = docs.find((doc) => doc["kind"] === "ConfigMap" && doc["metadata"]["name"] === "gateway-oauth2-proxy")?.["data"];
+    const local: Doc = compose()["services"]["gateway-oauth2-proxy"];
+    for (const env of [settings, local["environment"]]) {
+      expect(env).toMatchObject(files);
+      expect(Object.keys(env)).not.toContain("OAUTH2_PROXY_CLIENT_SECRET");
+      expect(Object.keys(env)).not.toContain("OAUTH2_PROXY_COOKIE_SECRET");
+    }
+
+    const pod: Doc = docs.find((doc) => doc["kind"] === "Deployment" && doc["metadata"]["name"] === "gateway-oauth2-proxy")?.["spec"]["template"]["spec"];
+    const [container] = pod["containers"] as Doc[];
+    expect(container?.["envFrom"]).toEqual([{ configMapRef: { name: "gateway-oauth2-proxy" } }]);
+    expect(container?.["env"]).toBeUndefined();
+    expect(pod["volumes"]).toEqual([{ name: "app-secrets", secret: { secretName: "gateway-env", defaultMode: 0o400 } }]);
+    expect(container?.["volumeMounts"]).toEqual([{ name: "app-secrets", mountPath: "/run/secrets/app", readOnly: true }]);
+    // 0400 files belong to root; the Pod's fsGroup becomes their group and lets the container's user read them.
+    expect(pod["securityContext"]["fsGroup"]).toBe(pod["securityContext"]["runAsGroup"]);
+    // Locally the same folder, read-only, filled by each test run.
+    expect(local["volumes"]).toEqual([expect.stringMatching(/:\/run\/secrets\/app:ro$/)]);
   });
 
   it("uses the chart's image, tag and digest", () => {

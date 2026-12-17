@@ -137,7 +137,7 @@ when the answer is 2xx; any other answer goes back to the client.
 | `OIDC_GROUPS_CLAIM` | `realm_access.roles` | oauth2-proxy accepts a dotted path into the token for the groups, so the realm role `platform-admin` is its group (`trader` and `tenant-admin` are organization groups since token contract v2 and are not checked here) |
 | `OIDC_EMAIL_CLAIM` | `sub` | a service token has no e-mail address, and an unverified one would be refused |
 | `SKIP_CLAIMS_FROM_PROFILE_URL`, `EMAIL_DOMAINS` | `true`, `*` | no user-info call; no e-mail domain filter |
-| `CLIENT_SECRET`, `COOKIE_SECRET` | from the Secret `gateway-env` | required by oauth2-proxy although no login flow is used; never in values |
+| `CLIENT_SECRET_FILE`, `COOKIE_SECRET_FILE` | `/run/secrets/app/OAUTH2_PROXY_CLIENT_SECRET` and `.../OAUTH2_PROXY_COOKIE_SECRET`: the files of the Secret `gateway-env`, mounted read-only (`defaultMode: 0400`, readable through the Pod's `fsGroup`) | required by oauth2-proxy although no login flow is used; never in values and never in the environment, where `kubectl describe` and child processes would see them (ADR-064) |
 
 The role a route needs is the query string of its ForwardAuth address: `/oauth2/auth?allowed_groups=platform-admin`,
 the one role class there is. Answers: `202` for a valid token with a listed role (or no role required), `401` for a
@@ -222,7 +222,8 @@ when the routes, their priorities, the Middlewares, oauth2-proxy's settings or t
 front of one echo container per backend Service (`traefik/whoami` v1.12.0, named like the chart's Services, on port
 8080), so a test sees which backend answered and what it received. A stub identity provider (BusyBox `httpd`) serves the
 public key of a key pair made for each run, and a discovery document, at Keycloak's paths; the tests sign their tokens
-with the private key. There is no cluster and no Keycloak.
+with the private key. oauth2-proxy reads two secrets made for each run from files mounted read-only at
+`/run/secrets/app`, the way it reads the Secret `gateway-env` in the cluster. There is no cluster and no Keycloak.
 
 ```bash
 npm run test:e2e    # starts the stack, runs the tests, removes every container (needs a Docker daemon)
@@ -231,7 +232,7 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 
 | Test file | What it shows |
 |---|---|
-| `tests/drift/chart-and-local.test.ts` | The routes with their priorities, the Middleware chains, oauth2-proxy's settings, the image pins, the entry points' request hardening and the forwarding timeouts are the same in the chart (rendered with the default, dev and prod values) and in `local/` |
+| `tests/drift/chart-and-local.test.ts` | The routes with their priorities, the Middleware chains, oauth2-proxy's settings and its secrets as files at the same paths (never as environment variables), the image pins, the entry points' request hardening and the forwarding timeouts are the same in the chart (rendered with the default, dev and prod values) and in `local/` |
 | `tests/e2e/routing.test.ts` | Every prefix of the routing table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; paths that only look like a prefix reach no service; another host name matches nothing; a backend that holds its response headers back for more than 30 s gets the gateway's 504 |
 | `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
 | `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
@@ -273,12 +274,13 @@ push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules
 
 - **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
   `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
-
 - **Web UI.** `/` goes to a Service `web` (port 8080) that does not exist yet; the route answers 500 until the UI is
   built and its Service has that name (`backends.web` in `helm/values.yaml`).
 - **Organization secret.** `GATEWAY_ENV` is not created; the pipeline turns it into the Secret `gateway-env`, which
-  holds the two oauth2-proxy secrets, and a hash of it into the Pod annotation `checksum/app-env` (value
-  `podAnnotations`), so oauth2-proxy restarts when the secrets change.
+  holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and `OAUTH2_PROXY_COOKIE_SECRET=...`), and a
+  hash of it into the Pod annotation `checksum/app-env` (value `podAnnotations`), so oauth2-proxy restarts when the
+  secrets change. Each value becomes its file as written, without a trailing newline; the cookie secret must be 16, 24
+  or 32 bytes, or oauth2-proxy does not start.
 - **Identity's NetworkPolicy.** oauth2-proxy fetches the signing keys from the identity Service in `prod`
   (`OAUTH2_PROXY_OIDC_JWKS_URL`). The identity chart's NetworkPolicy (off by default) admits the Traefik Pods of the
   namespace `gateway` and the Pods of its own namespace, but not oauth2-proxy yet. The `helm test` cannot show a

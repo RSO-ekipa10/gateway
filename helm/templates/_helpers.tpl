@@ -91,11 +91,17 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
+{{/* Where oauth2-proxy finds the keys of auth.existingSecret, one file each (ADR-064). */}}
+{{- define "gateway.secretsDir" -}}
+/run/secrets/app
+{{- end -}}
+
 {{/*
 Non-secret oauth2-proxy settings as YAML map entries (the ConfigMap data). Bearer tokens only: discovery is skipped
 (the keys come from the in-cluster address while the issuer is the public one), roles are read from the nested claim
 and the user from "sub", so a service token without an e-mail address passes too. oauth2-proxy insists on a login URL,
-a redeem URL and a client secret, although no login flow is ever used.
+a redeem URL and a client secret, although no login flow is ever used. The two secrets are files of the mounted
+Secret: only their paths are settings.
 */}}
 {{- define "gateway.authEnv" -}}
 {{- $env := dict
@@ -113,7 +119,9 @@ a redeem URL and a client secret, although no login flow is ever used.
   "OAUTH2_PROXY_SKIP_CLAIMS_FROM_PROFILE_URL" "true"
   "OAUTH2_PROXY_HTTP_ADDRESS" (printf "0.0.0.0:%v" .Values.auth.port)
   "OAUTH2_PROXY_COOKIE_SECURE" "true"
-  "OAUTH2_PROXY_SILENCE_PING_LOGGING" "true" -}}
+  "OAUTH2_PROXY_SILENCE_PING_LOGGING" "true"
+  "OAUTH2_PROXY_CLIENT_SECRET_FILE" (printf "%s/OAUTH2_PROXY_CLIENT_SECRET" (include "gateway.secretsDir" .))
+  "OAUTH2_PROXY_COOKIE_SECRET_FILE" (printf "%s/OAUTH2_PROXY_COOKIE_SECRET" (include "gateway.secretsDir" .)) -}}
 {{- $env = merge (deepCopy .Values.auth.extraEnv) $env -}}
 {{- range $key, $value := $env }}
 {{ $key }}: {{ $value | toString | quote }}

@@ -1,5 +1,5 @@
 # Defaults of the gateway chart; values-dev.yaml and values-prod.yaml override them. Secrets never go into values
-# (the client secret and the cookie secret of oauth2-proxy come from the Secret named by auth.existingSecret).
+# (the client secret and the cookie secret of oauth2-proxy are files of the Secret named by auth.existingSecret).
 #
 # The chart expects the release name "gateway" in the namespace "gateway": traefik-values.yaml and the NetworkPolicies
 # of the services name that namespace.
@@ -202,8 +202,9 @@ auth:
   rolesClaim: realm_access.roles
   roles:
     platformAdmin: platform-admin
-  # Secret with OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET. The pipeline creates it from the
-  # organization secret GATEWAY_ENV; the chart never holds the values.
+  # Secret with OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET, mounted read-only as one file per key at
+  # /run/secrets/app (never as environment variables). The pipeline creates it from the organization secret
+  # GATEWAY_ENV; the chart never holds the values.
   existingSecret: gateway-env
   # Further non-secret OAUTH2_PROXY_* settings (string values); they override the chart's own settings.
   extraEnv: {}

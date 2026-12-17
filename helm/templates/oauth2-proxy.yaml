@@ -52,8 +52,17 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        # The group of the Secret's files, so 0400 still lets the container's user read them.
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      {{- /* The secrets as files, never in the environment (ADR-064); the ConfigMap names the paths. Not optional, as
+             the secretRef was not: without the Secret the Pod waits instead of starting without its secrets. */}}
+      volumes:
+        - name: app-secrets
+          secret:
+            secretName: {{ .Values.auth.existingSecret }}
+            defaultMode: 0400
       containers:
         - name: oauth2-proxy
           image: {{ .Values.auth.image }}
@@ -61,8 +70,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "gateway.authname" . }}
-            - secretRef:
-                name: {{ .Values.auth.existingSecret }}
+          volumeMounts:
+            - name: app-secrets
+              mountPath: {{ include "gateway.secretsDir" . }}
+              readOnly: true
           ports:
             - name: http
               containerPort: {{ .Values.auth.port }}
