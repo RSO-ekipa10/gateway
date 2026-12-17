@@ -196,7 +196,9 @@ published again stops the run.
 
 Sizes: two replicas each in prod (Traefik in `traefik-values.yaml`, oauth2-proxy in `values-prod.yaml`; one
 oauth2-proxy replica by default, at most two by the schema); per Pod, Traefik requests 50m and 64Mi, limit 128Mi, and
-oauth2-proxy 10m and 32Mi, limit 64Mi.
+oauth2-proxy 10m and 32Mi, limit 64Mi. cert-manager (`cert-manager-values.yaml`): the controller and the cainjector
+request 10m and 32Mi with a 128Mi limit, the webhook and the startup check 10m and 16Mi with 64Mi. No CPU limits, as
+for the services; a Pod that is OOMKilled gets a higher memory limit.
 
 ## Deploy
 
