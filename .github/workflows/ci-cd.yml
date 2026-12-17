@@ -3,8 +3,9 @@
 # code and no image of its own (Helm values and templates), so it calls the shared workflow with build-image: false.
 # Before this chart, the shared workflow installs what it needs in the cluster, in this order: the Gateway API CRDs,
 # cert-manager and Traefik (prerequisite-manifests, prerequisite-charts).
-#   pull request   job "pipeline / test": workflow lint, Helm 4, the prerequisites downloaded, checked against their
-#                  sha256 pins and validated, chart lint and schema check (dev and prod values), helm test hook; jobs
+#   pull request   job "pipeline / test": workflow lint, Helm 4, the host and ACME values, the prerequisites
+#                  downloaded, checked against their sha256 pins and validated, chart lint and schema check (dev and
+#                  prod values), helm test hook; jobs
 #                  "chart-rules / test" and "chart-rules / e2e" (chart-ci.yml): the tests, the CRD schemas, the
 #                  drift tests and the local stack
 #   push to main   the same checks; the deploy (prerequisites, the Secret gateway-env, this chart, helm test) is off
@@ -57,6 +58,11 @@ jobs:
       build-image: false
       azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
       sha: ${{ inputs.sha }}
+      # The listener, the routes, the certificate and the token issuer (auth.issuer empty = https://<hostname>/realms/
+      # chance) all follow the organization variable PUBLIC_HOST.
+      public-host: ${{ vars.PUBLIC_HOST }}
+      host-values: |
+        hostname={host}
       # Gateway API v1.6.3, Standard channel, the version Traefik 3.7 supports: 10 CRDs and the admission policy
       # safe-upgrades. The release publishes only the two install files, no chart, and the Traefik chart no longer
       # ships these CRDs. The sha256 is of the downloaded file (README, "Update a prerequisite").
@@ -72,6 +78,11 @@ jobs:
       # Named secrets only, no "inherit". No Docker Hub token: nothing is pushed.
       azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }} # secrets, so the public logs mask them
       azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # The Let's Encrypt account's contact address from the organization secret ACME_EMAIL: in neither this repository
+      # nor the public run logs (the shared workflow masks it and hands it to Helm as a file). format() keeps the key in
+      # the line when the secret is missing, so a pull request without organization secrets only warns and a deploy
+      # stops.
+      secret-values: ${{ format('tls.issuer.acme.email={0}', secrets.ACME_EMAIL) }}
       # KEY=value lines: OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET, the Secret gateway-env.
       app-env: ${{ secrets.GATEWAY_ENV }}
 

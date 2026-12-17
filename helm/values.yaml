@@ -4,8 +4,8 @@
 # The chart expects the release name "gateway" in the namespace "gateway": traefik-values.yaml and the NetworkPolicies
 # of the services name that namespace.
 
-# Public host name of the gateway: listener, routes and certificate. The real host is set at deploy with
-# --set-string hostname=...
+# Public host name of the gateway: listener, routes, certificate and the token issuer. The pipeline sets the real one
+# from the organization variable PUBLIC_HOST (host-values in .github/workflows/ci-cd.yml).
 hostname: chance.example
 
 # GatewayClass created by the official Traefik chart (traefik-values.yaml).

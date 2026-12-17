@@ -168,6 +168,10 @@ over the redirect. Issuers (`tls.issuer.type`): `acme` (Let's Encrypt; staging b
 `values-prod.yaml`), `selfSigned` (`values-dev.yaml`), `existing` (an Issuer or ClusterIssuer that already exists).
 `tls.enabled: false` removes the HTTPS listener, the redirect and the certificate objects.
 
+The values name `chance.example`; the pipeline sets `hostname` at deploy from the organization variable `PUBLIC_HOST`
+and the ACME contact address from the organization secret `ACME_EMAIL` ("Deploy"). The host name must also resolve to
+the public IP of the Traefik Service before the first certificate can be issued.
+
 ## Versions
 
 Every image is pinned by tag and digest. The charts and the CRD bundle the pipeline installs are pinned by version and
@@ -208,15 +212,18 @@ after the one before succeeded:
 | 2 | cert-manager v1.21.3 with its CRDs | `prerequisite-charts`, first line: the archive checked against its sha256, `helm upgrade --install` into `cert-manager` (created when missing) with `helm/cert-manager-values.yaml`, `--rollback-on-failure --wait` |
 | 3 | Traefik, chart 42.3.1, with its CRDs and the GatewayClass | second line: the same for the release `traefik` in `gateway`; the CRDs of its `crds/` folder are applied server-side first (Helm installs them once and never upgrades them) and the release runs with `--skip-crds`; with `helm/traefik-values.yaml` |
 | 4 | The Secret `gateway-env` from the organization secret `GATEWAY_ENV` | secret `app-env`, values masked in the log |
-| 5 | This chart, release `gateway` in `gateway` | `values-prod.yaml` and `podAnnotations.checksum/app-env` from the pipeline; `--rollback-on-failure --wait` |
+| 5 | This chart, release `gateway` in `gateway` | `values-prod.yaml`, then `hostname` from `PUBLIC_HOST` (input `host-values`), `tls.issuer.acme.email` from the organization secret `ACME_EMAIL` (secret `secret-values`: masked in the log and passed to Helm as a file; an empty value stops the deploy) and `podAnnotations.checksum/app-env` from the pipeline; `--rollback-on-failure --wait` |
 | 6 | Smoke test | `helm test gateway`; when it fails, the release `gateway` is rolled back (cert-manager, Traefik and the CRDs stay as installed) |
 
 The pull request's `pipeline / test` downloads the same files, checks the same digests and validates them, so a wrong
 pin fails before the merge. Once by hand, before the first deploy:
 
 - the namespace `gateway`, as for `prod` (the deploy only checks that it exists);
-- the organization secret `GATEWAY_ENV` ("Not done yet"), visible to this repository;
-- after the first deploy, the DNS name of the gateway pointed at the external IP of the Service `traefik` in `gateway`.
+- the organization variable `PUBLIC_HOST` (a host name only, no scheme or path), the organization secret `ACME_EMAIL`
+  (the contact address of the Let's Encrypt account; a secret, so it shows neither in this public repository nor in
+  its run logs) and the organization secret `GATEWAY_ENV` ("Not done yet"), all visible to this repository;
+- after the first deploy, the DNS name `PUBLIC_HOST` pointed at the external IP of the Service `traefik` in `gateway`.
+  The Certificate becomes Ready once that name resolves and the `http` listener answers on port 80 from the internet.
 
 The release name has to be `gateway` and the namespace `gateway`: `traefik-values.yaml` lets Traefik serve only that
 Gateway, and the smoke test and `smokeTest.traefikAddress` name the Service `traefik` in `gateway`.
@@ -317,20 +324,29 @@ groups) but are not issued by Keycloak.
 ## Pipeline
 
 `.github/workflows/ci-cd.yml` runs on every pull request, every push to `main` and on a manual run. Its job
-`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false`, `namespace: gateway` and the three
-prerequisites; its job `chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml) for what the shared
-workflow does not check. On a push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules` passed.
+`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false`, `namespace: gateway`, the host and
+ACME values and the three prerequisites; its job `chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml)
+for what the shared workflow does not check. On a push to `main`, `pipeline` (and later its deploy) starts only after
+`chart-rules` passed.
 
 | Check | Steps |
 |---|---|
-| `pipeline / test` | workflow lint, Helm 4, the Gateway API CRDs, cert-manager and Traefik downloaded, checked against their sha256 pins and validated with kubeconform (the CRDs themselves only parsed: kubeconform has no schema for `CustomResourceDefinition`), `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
+| `pipeline / test` | workflow lint, Helm 4, the host and ACME values (with the stand-in host `public-host.invalid` when the organization variable is not visible, and without the address, after a warning, when the organization secret `ACME_EMAIL` is not, as in a pull request from a fork or Dependabot), the Gateway API CRDs, cert-manager and Traefik downloaded, checked against their sha256 pins and validated with kubeconform (the CRDs themselves only parsed: kubeconform has no schema for `CustomResourceDefinition`), `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
 | `chart-rules / test` | workflow lint, `npm ci`, ESLint, `tsc`, `helm lint --strict` with the default, dev and prod values, the Traefik version the same as in `ci-cd.yml`, kubeconform with the Gateway API, Traefik and cert-manager schemas on this chart (dev, prod) and on the Traefik chart with `traefik-values.yaml`, the `helm test` hook, the drift tests |
 | `chart-rules / e2e` | `npm ci`, the tests against the Docker stack, the removal of leftover containers, the reports and logs kept for 7 days |
+| `pipeline / deploy` | once `deploy: false` is gone, on a push to `main` and on a manual run: "Deploy" |
+
+`chart-ci.yml` follows the shared workflow's style: every action pinned to a full commit SHA (the same SHAs), only
+`contents: read`, Helm 4, the same actionlint and kubeconform images by digest, `bash` as the shell. Its tool versions
+(`env`) are bumped by hand, as there.
 
 ## Not done yet
 
 - **First deploy.** Nothing has run in a cluster yet: `deploy: false` in `ci-cd.yml` keeps the deploy job off until
   the one-time steps of "Deploy" are done.
+- **Public host and certificate.** Until the organization variable `PUBLIC_HOST` and the organization secret
+  `ACME_EMAIL` are set and visible to this repository, pull requests check with the stand-in host and without the
+  contact address, and a deploy would stop. The certificate also needs the DNS name pointed at the Traefik Service.
 - **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
   `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
 - **Web UI.** `/` goes to a Service `web` (port 8080) that does not exist yet; the route answers 500 until the UI is
