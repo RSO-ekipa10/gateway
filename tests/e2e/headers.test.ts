@@ -11,7 +11,8 @@ const tokenFor = (cls: (typeof routeCases)[number]["cls"]) => {
   return spec && tokenOf(spec);
 };
 
-describe("Cache-Control: private, no-store (INF-02)", () => {
+// No browser or shared cache may keep an API answer: they carry tenant data and money.
+describe("Cache-Control: private, no-store", () => {
   it.each(apiAndPublic)("on the answer of $method $path ($cls)", async (c) => {
     const reply = await send({ method: c.method, path: c.path, token: tokenFor(c.cls) });
     expect(reply.status).toBe(200);

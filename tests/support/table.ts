@@ -37,9 +37,9 @@ export const IDENTITY_HEADERS = [
 const MARKET = "/v1/markets/8a3e5d10-4b6c-4f2e-9a71-0c5d3b2e1f48";
 
 /**
- * The plan's routing table (section 6), one request for each prefix and class. Written by hand, not read from the
- * chart: this is the oracle of the tests. The drift tests tie the chart to the local stack; these cases tie the local
- * stack to the plan.
+ * The routing table as the services expect it, one request for each prefix and class. Written by hand, not read from
+ * the chart: this is the oracle of the tests. The drift tests tie the chart to the local stack; these cases tie the
+ * local stack to the routes each service serves.
  */
 export const routeCases: RouteCase[] = [
   { label: "list markets", method: "GET", path: "/v1/markets", cls: "user", backend: "markets" },
