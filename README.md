@@ -12,6 +12,8 @@ Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working def
 |---|---|---|
 | Traefik Proxy v3 | The proxy and the only pod with a public address. Reads Gateway API and Traefik CRDs; metrics on 9464 inside the cluster only | Official Traefik chart, values in [`helm/traefik-values.yaml`](helm/traefik-values.yaml); namespace `gateway` |
 | GatewayClass `traefik` | Created by the Traefik chart | Traefik chart |
+| Gateway API CRDs | v1.6.3, Standard channel: Gateway, HTTPRoute, ReferenceGrant and the other kinds, and the admission policy `safe-upgrades` | Release file of kubernetes-sigs/gateway-api, applied cluster-wide by the pipeline |
+| cert-manager | Issues the certificate (Let's Encrypt HTTP-01 through the Gateway) | Official chart, values in [`helm/cert-manager-values.yaml`](helm/cert-manager-values.yaml); namespace `cert-manager` |
 | Gateway | One Gateway, an `http` and an `https` listener, hostname from a value | [`helm/templates/gateway.yaml`](helm/templates/gateway.yaml) |
 | HTTPRoutes | One per service, path matches, one filter per rule: the Middleware chain of the rule's class | [`helm/templates/httproutes.yaml`](helm/templates/httproutes.yaml), the table in [`helm/values.yaml`](helm/values.yaml) |
 | Middlewares | Response headers, rate limits, token checks, deny-all, and one chain per route class | [`helm/templates/middlewares.yaml`](helm/templates/middlewares.yaml) |
@@ -168,12 +170,16 @@ over the redirect. Issuers (`tls.issuer.type`): `acme` (Let's Encrypt; staging b
 
 ## Versions
 
-Every image is pinned by tag and digest.
+Every image is pinned by tag and digest. The charts and the CRD bundle the pipeline installs are pinned by version and
+by the sha256 of the downloaded file (`.github/workflows/ci-cd.yml`), so a release file that moved or a chart version
+published again stops the run.
 
 | Part | Version |
 |---|---|
-| Traefik Helm chart | 42.3.1 (2026-11-06), archive `sha256:984969e5...6218dcd` |
+| Traefik Helm chart | 42.3.1 (2026-11-06), archive `sha256:984969e5...6218dcd`; its `crds/` holds only the `traefik.io` and `hub.traefik.io` CRDs |
 | Traefik Proxy | v3.7.17, `sha256:f4bb143d...a86f5a` (the chart's appVersion) |
+| Gateway API CRDs | v1.6.3, Standard channel, `standard-install.yaml` `sha256:356c2b8e...eff977fe5`: 10 CRDs and the ValidatingAdmissionPolicy `safe-upgrades` with its binding. Traefik 3.7 documents support for v1.6.3 of the Standard channel; the release has only the two install files (standard and experimental), no chart |
+| cert-manager | v1.21.3, chart `oci://quay.io/jetstack/charts/cert-manager`, archive `sha256:9ec67938...bb373a17`; its five images (controller, webhook, cainjector, acmesolver, startupapicheck) pinned by the digest of their multi-arch index in `helm/cert-manager-values.yaml`; the HTTP-01 solver through the Gateway API with `config.gatewayAPI.enabled` |
 | ExtensionRef filters | `group: traefik.io`, `kind: Middleware`, read through Traefik's CRD provider (`loadMiddlewares` in `pkg/provider/kubernetes/gateway/httproute.go`, v3.7.17) |
 | Route precedence in Traefik | an exact path, then the longer prefix, then a method (`buildMatchRule` in the same file: exact +100000, prefix +10000 and 100 per character, method +1000) |
 | ReferenceGrant | honoured for backends in another namespace (`isReferenceGranted` in the same file) |
@@ -188,10 +194,59 @@ Sizes: two replicas each in prod (Traefik in `traefik-values.yaml`, oauth2-proxy
 oauth2-proxy replica by default, at most two by the schema); per Pod, Traefik requests 50m and 64Mi, limit 128Mi, and
 oauth2-proxy 10m and 32Mi, limit 64Mi.
 
+## Deploy
+
+The organization's shared pipeline deploys the gateway like a service (`.github/workflows/ci-cd.yml`, "Pipeline"), on
+a push to `main` and on a manual run, once `deploy: false` is removed. Namespaces: Traefik and this chart in `gateway`,
+cert-manager in `cert-manager`, the services in `prod`. Before anything changes, the deploy stops when the release
+`gateway`, `cert-manager` or `traefik` is stuck from an interrupted deploy, and prints the fix. Then, each step only
+after the one before succeeded:
+
+| # | What | How (shared workflow, deploy job) |
+|---|---|---|
+| 1 | Gateway API CRDs v1.6.3 (cluster-wide), before cert-manager and Traefik start | `prerequisite-manifests`: the file is downloaded, its sha256 checked against the pin, applied server-side (field manager `ci-cd`); the job waits until the CRDs are Established |
+| 2 | cert-manager v1.21.3 with its CRDs | `prerequisite-charts`, first line: the archive checked against its sha256, `helm upgrade --install` into `cert-manager` (created when missing) with `helm/cert-manager-values.yaml`, `--rollback-on-failure --wait` |
+| 3 | Traefik, chart 42.3.1, with its CRDs and the GatewayClass | second line: the same for the release `traefik` in `gateway`; the CRDs of its `crds/` folder are applied server-side first (Helm installs them once and never upgrades them) and the release runs with `--skip-crds`; with `helm/traefik-values.yaml` |
+| 4 | The Secret `gateway-env` from the organization secret `GATEWAY_ENV` | secret `app-env`, values masked in the log |
+| 5 | This chart, release `gateway` in `gateway` | `values-prod.yaml` and `podAnnotations.checksum/app-env` from the pipeline; `--rollback-on-failure --wait` |
+| 6 | Smoke test | `helm test gateway`; when it fails, the release `gateway` is rolled back (cert-manager, Traefik and the CRDs stay as installed) |
+
+The pull request's `pipeline / test` downloads the same files, checks the same digests and validates them, so a wrong
+pin fails before the merge. Once by hand, before the first deploy:
+
+- the namespace `gateway`, as for `prod` (the deploy only checks that it exists);
+- the organization secret `GATEWAY_ENV` ("Not done yet"), visible to this repository;
+- after the first deploy, the DNS name of the gateway pointed at the external IP of the Service `traefik` in `gateway`.
+
+The release name has to be `gateway` and the namespace `gateway`: `traefik-values.yaml` lets Traefik serve only that
+Gateway, and the smoke test and `smokeTest.traefikAddress` name the Service `traefik` in `gateway`.
+
+### Update a prerequisite
+
+A new version of the Gateway API CRDs, cert-manager or Traefik changes its line in `.github/workflows/ci-cd.yml`: the
+version and the sha256 of the new file together (Dependabot sees neither). For Traefik also `TRAEFIK_CHART_VERSION` in
+`chart-ci.yml` (its step "Same Traefik version as the deploy" fails while the two differ) and `traefik-values.yaml`
+when the chart's values changed; for the Gateway API also the version Traefik supports ("Versions"); for cert-manager
+also the five image digests in `cert-manager-values.yaml`. The pins:
+
+```bash
+mkdir -p /tmp/pin
+curl -fsSL https://github.com/kubernetes-sigs/gateway-api/releases/download/vX.Y.Z/standard-install.yaml | sha256sum
+helm pull oci://quay.io/jetstack/charts/cert-manager --version vX.Y.Z -d /tmp/pin && sha256sum /tmp/pin/cert-manager-vX.Y.Z.tgz
+helm pull traefik --repo https://traefik.github.io/charts --version X.Y.Z -d /tmp/pin && sha256sum /tmp/pin/traefik-X.Y.Z.tgz
+# the multi-arch index digest of each cert-manager image
+docker buildx imagetools inspect quay.io/jetstack/cert-manager-controller:vX.Y.Z --format '{{.Manifest.Digest}}'
+# ... the same for cert-manager-webhook, -cainjector, -acmesolver and -startupapicheck
+```
+
+Traefik's own CRDs need nothing by hand: the pipeline applies its `crds/` folder before every Traefik release, so a
+chart upgrade brings its new CRDs. A manual run (input `sha`) installs the prerequisites of the newest `ci-cd.yml` on
+`main` with the values files of the commit it deploys; a prerequisite goes back by reverting its line on `main`.
+
 ## Local checks
 
 No cluster is needed. Helm 4 and kubeconform v0.8.0 render the chart and check every object against the schemas of
-Kubernetes, the Gateway API and Traefik; the tests need Node.js 24, and the stack tests a Docker daemon.
+Kubernetes, the Gateway API, Traefik and cert-manager; the tests need Node.js 24, and the stack tests a Docker daemon.
 
 ```bash
 helm lint helm --namespace gateway --strict --values helm/values-prod.yaml
@@ -205,7 +260,9 @@ npm test     # the drift tests: the chart rendered by Helm against local/ (Helm,
 
 Run the render with `values-dev.yaml` too, and once for the Traefik chart with this repository's values (`helm template
 traefik traefik --repo https://traefik.github.io/charts --version 42.3.1 --namespace gateway --values
-helm/traefik-values.yaml`, into the same kubeconform). `values.schema.json` refuses an unknown key (so no
+helm/traefik-values.yaml`, into the same kubeconform). The cert-manager chart renders with `helm template cert-manager
+oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 --namespace cert-manager --values
+helm/cert-manager-values.yaml`; kubeconform finds no schema for its six CRDs and checks the rest. `values.schema.json` refuses an unknown key (so no
 `clientSecret`), an extra environment name with SECRET, PASSWORD, TOKEN, PRIVATE or CREDENTIAL in it, an image without
 a digest, a malformed host name, more than two oauth2-proxy replicas, a route class that does not exist and a path
 that does not start with `/`.
@@ -260,18 +317,20 @@ groups) but are not issued by Keycloak.
 ## Pipeline
 
 `.github/workflows/ci-cd.yml` runs on every pull request, every push to `main` and on a manual run. Its job
-`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false` and `namespace: gateway`; its job
-`chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml) for what the shared workflow does not check. On a
-push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules` passed.
+`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false`, `namespace: gateway` and the three
+prerequisites; its job `chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml) for what the shared
+workflow does not check. On a push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules` passed.
 
 | Check | Steps |
 |---|---|
-| `pipeline / test` | workflow lint, Helm 4, `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
-| `chart-rules / test` | workflow lint, `npm ci`, ESLint, `tsc`, `helm lint --strict` with the default, dev and prod values, kubeconform with the Gateway API and Traefik schemas on this chart (dev, prod) and on the Traefik chart with `traefik-values.yaml`, the `helm test` hook, the drift tests |
+| `pipeline / test` | workflow lint, Helm 4, the Gateway API CRDs, cert-manager and Traefik downloaded, checked against their sha256 pins and validated with kubeconform (the CRDs themselves only parsed: kubeconform has no schema for `CustomResourceDefinition`), `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
+| `chart-rules / test` | workflow lint, `npm ci`, ESLint, `tsc`, `helm lint --strict` with the default, dev and prod values, the Traefik version the same as in `ci-cd.yml`, kubeconform with the Gateway API, Traefik and cert-manager schemas on this chart (dev, prod) and on the Traefik chart with `traefik-values.yaml`, the `helm test` hook, the drift tests |
 | `chart-rules / e2e` | `npm ci`, the tests against the Docker stack, the removal of leftover containers, the reports and logs kept for 7 days |
 
 ## Not done yet
 
+- **First deploy.** Nothing has run in a cluster yet: `deploy: false` in `ci-cd.yml` keeps the deploy job off until
+  the one-time steps of "Deploy" are done.
 - **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
   `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
 - **Web UI.** `/` goes to a Service `web` (port 8080) that does not exist yet; the route answers 500 until the UI is
@@ -316,3 +375,6 @@ push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules
   calls (about 3 s per attempt, a few attempts), so a slow dependency ends in the service's own 503 or 504 first. A
   body that streams after the headers is not cut off.
 - Cache rules for the web UI (`index.html` not cached, hashed files cached long) belong to the web UI, not here.
+- Gateway API v1.7.0 is out, but Traefik 3.7 documents v1.6.3, so the install stays on v1.6.3.
+- The prerequisites are cluster-wide or shared: the Gateway API CRDs and cert-manager belong to this repository's
+  deploy alone. Another repository that listed them too would change them back and forth on every deploy of either.

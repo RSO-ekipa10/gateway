@@ -2,7 +2,8 @@
 # The shared workflow tests and deploys the gateway (ci-cd.yml, job "pipeline"), but it validates the manifests with
 # -ignore-missing-schemas and has no Node.js steps for a repository without an image. This file adds: lint and type
 # check of the tests, strict chart lint, this chart's and the Traefik chart's manifests against the schemas of the
-# Gateway API and Traefik kinds, the drift tests, and the tests against the local stack. Nothing here deploys.
+# Gateway API, Traefik and cert-manager kinds, the Traefik version of the deploy, the drift tests, and the tests
+# against the local stack. Nothing here deploys.
 #
 # Called by ci-cd.yml from a job with the id "chart-rules", so the checks are "chart-rules / test" and
 # "chart-rules / e2e". The job ids are part of those names: rename them only together with the branch ruleset.
@@ -27,9 +28,10 @@ env:
   ACTIONLINT_IMAGE: docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
   KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
   KUBERNETES_VERSION: 1.35.0 # schema version of the built-in kinds: the cluster's minor version
-  # Schemas of the Gateway API and Traefik kinds: github.com/datreeio/CRDs-catalog, pinned by commit.
+  # Schemas of the Gateway API, Traefik and cert-manager kinds: github.com/datreeio/CRDs-catalog, pinned by commit.
   CRD_CATALOG_COMMIT: 89c736bdde38b5fecd0f8436ec5f3aa3679a3b86
-  # The Traefik chart that carries helm/traefik-values.yaml, rendered here against the CRD schemas.
+  # The Traefik chart the deploy installs with helm/traefik-values.yaml (ci-cd.yml, prerequisite-charts), rendered here
+  # against the CRD schemas; "Same Traefik version as the deploy" fails when the two differ.
   TRAEFIK_CHART_VERSION: 42.3.1
 
 jobs:
@@ -73,7 +75,21 @@ jobs:
           helm lint helm --namespace gateway --strict -f helm/values-dev.yaml
           helm lint helm --namespace gateway --strict -f helm/values-prod.yaml
 
-      - name: Manifests against the schemas (Kubernetes, Gateway API, Traefik)
+      - name: Same Traefik version as the deploy
+        # The release traefik in prerequisite-charts of ci-cd.yml: RELEASE NAMESPACE REPOSITORY CHART VERSION ...
+        run: |
+          deployed=$(awk '$1 == "traefik" && $2 == "gateway" { print $5 }' .github/workflows/ci-cd.yml)
+          if [[ -z "$deployed" ]]; then
+            echo "::error::ci-cd.yml installs no Traefik chart (prerequisite-charts, release traefik in gateway)"
+            exit 1
+          fi
+          if [[ "$deployed" != "$TRAEFIK_CHART_VERSION" ]]; then
+            echo "::error::ci-cd.yml installs Traefik chart $deployed, this workflow checks $TRAEFIK_CHART_VERSION: change both"
+            exit 1
+          fi
+          echo "Traefik chart $TRAEFIK_CHART_VERSION in both workflows"
+
+      - name: Manifests against the schemas (Kubernetes, Gateway API, Traefik, cert-manager)
         run: |
           validate() {
             docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \

@@ -1,10 +1,14 @@
 # CI/CD of the gateway. The steps are in the organization's shared workflow (RSO-ekipa10/.github,
 # .github/workflows/service-ci-cd.yml); this file only says when it runs and with which settings. The gateway has no
 # code and no image of its own (Helm values and templates), so it calls the shared workflow with build-image: false.
-#   pull request   job "pipeline / test": workflow lint, Helm 4, chart lint and schema check (dev and prod values),
-#                  helm test hook; jobs "chart-rules / test" and "chart-rules / e2e" (chart-ci.yml): the tests, the
-#                  CRD schemas, the drift tests and the local stack
-#   push to main   the same checks
+# Before this chart, the shared workflow installs what it needs in the cluster, in this order: the Gateway API CRDs,
+# cert-manager and Traefik (prerequisite-manifests, prerequisite-charts).
+#   pull request   job "pipeline / test": workflow lint, Helm 4, the prerequisites downloaded, checked against their
+#                  sha256 pins and validated, chart lint and schema check (dev and prod values), helm test hook; jobs
+#                  "chart-rules / test" and "chart-rules / e2e" (chart-ci.yml): the tests, the CRD schemas, the
+#                  drift tests and the local stack
+#   push to main   the same checks; the deploy (prerequisites, the Secret gateway-env, this chart, helm test) is off
+#                  until "deploy: false" goes
 #   manual run     redeploy or roll back to the chart of an earlier commit of main (input "sha")
 name: ci-cd
 
@@ -40,17 +44,30 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC login to Azure in the deploy job
-    # Pin to the commit SHA of a release tag once the services move off main:
+    # Pin to the commit SHA of a release tag once the services move off main; GitHub refuses an input the pinned commit
+    # does not declare ("Invalid input"), so the pin must include the prerequisite inputs:
     #   uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@<40-character SHA> # <tag>
     uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@main
     with:
       service: gateway # the Helm release name and the prefix of the Secret gateway-env
       deploy: false
-      # Traefik and this chart live in the namespace gateway; the services stay in prod.
+      # Traefik and this chart live in the namespace gateway, created once by hand like prod (README, "Deploy");
+      # cert-manager gets its own; the services stay in prod.
       namespace: gateway
       build-image: false
       azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
       sha: ${{ inputs.sha }}
+      # Gateway API v1.6.3, Standard channel, the version Traefik 3.7 supports: 10 CRDs and the admission policy
+      # safe-upgrades. The release publishes only the two install files, no chart, and the Traefik chart no longer
+      # ships these CRDs. The sha256 is of the downloaded file (README, "Update a prerequisite").
+      prerequisite-manifests: |
+        https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml sha256:356c2b8e286a964dc20995435659ad1095386329974793af10bbfe3eff977fe5
+      # RELEASE NAMESPACE REPOSITORY CHART VERSION sha256-of-the-chart-archive VALUES-FILE, installed in this order:
+      # cert-manager issues the certificate of this chart's Issuer; Traefik is the proxy and brings its CRDs
+      # (Middleware) and the GatewayClass. chart-ci.yml renders the same Traefik version and fails when they differ.
+      prerequisite-charts: |
+        cert-manager cert-manager oci://quay.io/jetstack/charts cert-manager v1.21.3 sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17 helm/cert-manager-values.yaml
+        traefik gateway https://traefik.github.io/charts traefik 42.3.1 sha256:984969e5f6959bfc410e74e07d4062e76cbd7af0b5df1abae60e5e64d6218dcd helm/traefik-values.yaml
     secrets:
       # Named secrets only, no "inherit". No Docker Hub token: nothing is pushed.
       azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }} # secrets, so the public logs mask them
