@@ -24,6 +24,8 @@ export interface Call {
   host?: string;
   /** No pacing (below): for the tests that hit the rate limits on purpose. */
   unpaced?: boolean;
+  /** How long to wait for the answer; 10 s unless a test waits for the gateway's own timeout. */
+  timeoutMs?: number;
 }
 
 /** Reads the echo's answer: "Name: <service>", the request line, then the request headers one per line. */
@@ -68,7 +70,7 @@ export async function send(call: Call): Promise<Reply> {
   const { hostname, port } = new URL(stack.baseUrl);
   return new Promise((resolve, reject) => {
     // Request options rather than a URL string: a URL would normalize the path before sending it.
-    const req = request({ host: hostname, port: Number(port), path: call.path, method: call.method ?? "GET", headers, timeout: 10_000 }, (res) => {
+    const req = request({ host: hostname, port: Number(port), path: call.path, method: call.method ?? "GET", headers, timeout: call.timeoutMs ?? 10_000 }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (chunk: Buffer) => chunks.push(chunk));
       res.on("end", () => {

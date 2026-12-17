@@ -57,7 +57,7 @@ convention. Everything is in [`helm/traefik-values.yaml`](helm/traefik-values.ya
 
 ## Routes
 
-The routing table of the plan (section 6) and what the gateway checks on each route. The gateway is the coarse first
+The routing table and what the gateway checks on each route. The gateway is the coarse first
 line: it checks that a token is valid and, on the tenant list, that it carries the realm role `platform-admin`. Every
 service checks the token and the role again. No route checks a tenant role (token contract v2, ADR-059): that role is
 a group of the token's one organization (`organization.<alias>.groups`), a claim path that contains the alias, which
@@ -92,12 +92,12 @@ internal port 8081 and every service's health endpoints. A path that matches not
 
 Building blocks: `strip-identity` (deletes the request headers that name a caller, `X-Auth-Request-` and
 `X-Forwarded-` followed by `User`, `Email`, `Groups`, `Preferred-Username` or `Access-Token`; a headers Middleware
-deletes a request header it sets to an empty value), `headers` (`Cache-Control: private, no-store`, INF-02), `rl-api`,
-`rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per client address, one per entry of `rateLimit`;
-trading's is the stricter one, REQ-23; creating tenants is 5 an hour in prod and refills every 10 s in the default
-values, so the local stack's tests can see it), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
-`?allowed_groups=platform-admin`), and `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
-so it answers 403 to everyone).
+deletes a request header it sets to an empty value), `headers` (`Cache-Control: private, no-store`, so no browser or
+shared cache keeps an API answer), `rl-api`, `rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per
+client address, one per entry of `rateLimit`; trading's is the stricter one, requirement 23; creating tenants is 5 an
+hour in prod and refills every 10 s in the default values, so the local stack's tests can see it), `auth-user` and
+`auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with `?allowed_groups=platform-admin`), and `deny-all`
+(an `ipAllowList` that admits only a reserved documentation address, so it answers 403 to everyone).
 
 Each class is one chain, in this order: `strip-identity` first on every chain, so no service ever gets an identity
 header from a client (the gateway sets none itself); then the response headers where the chain has them, so the 401,
@@ -137,6 +137,10 @@ when the answer is 2xx; any other answer goes back to the client.
 The role a route needs is the query string of its ForwardAuth address: `/oauth2/auth?allowed_groups=platform-admin`,
 the one role class there is. Answers: `202` for a valid token with a listed role (or no role required), `401` for a
 missing or invalid token (bad signature, issuer, audience or expiry), `403` for a valid token without the role.
+
+The gateway's own answers (401 and 403 of the token check, 403 of `deny-all`, 429 of a rate limit, 504 of a backend
+timeout) are plain answers of Traefik and oauth2-proxy, not `application/problem+json`. Clients branch on the status
+code; only the services' answers carry problem details.
 
 **Checked** behind a real Traefik with exactly the settings the chart renders, a stub key set and tokens signed by the
 tests ([Local proof](#local-proof), `tests/e2e/auth.test.ts`): every expectation above holds, among them a trader's
@@ -222,8 +226,8 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 
 | Test file | What it shows |
 |---|---|
-| `tests/drift/chart-and-local.test.ts` | The routes with their priorities, the Middleware chains, oauth2-proxy's settings, the image pins and the entry points' request hardening are the same in the chart (rendered with the default, dev and prod values) and in `local/` |
-| `tests/e2e/routing.test.ts` | Every prefix of the plan's table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; paths that only look like a prefix reach no service; another host name matches nothing |
+| `tests/drift/chart-and-local.test.ts` | The routes with their priorities, the Middleware chains, oauth2-proxy's settings, the image pins, the entry points' request hardening and the forwarding timeouts are the same in the chart (rendered with the default, dev and prod values) and in `local/` |
+| `tests/e2e/routing.test.ts` | Every prefix of the routing table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; paths that only look like a prefix reach no service; another host name matches nothing; a backend that holds its response headers back for more than 30 s gets the gateway's 504 |
 | `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
 | `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision |
@@ -294,4 +298,8 @@ push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules
   `services.namespace` changes it.
 - RateLimit counts per client address and per Traefik replica; `externalTrafficPolicy: Local` keeps the client
   address on AKS. Behind a proxy Traefik does not trust, the address is the proxy's.
+- Traefik gives up on a backend after 5 s without a connection and after 30 s without response headers
+  (`additionalArguments` in `traefik-values.yaml`) and answers 504. That is above every service's own budget for its
+  calls (about 3 s per attempt, a few attempts), so a slow dependency ends in the service's own 503 or 504 first. A
+  body that streams after the headers is not cut off.
 - Cache rules for the web UI (`index.html` not cached, hashed files cached long) belong to the web UI, not here.

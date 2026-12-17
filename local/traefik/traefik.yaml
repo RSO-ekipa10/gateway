@@ -21,6 +21,12 @@ entryPoints:
         allowEncodedHash: false
       aliasHeadersStrategy: delete
 
+# The forwarding timeouts of additionalArguments in helm/traefik-values.yaml.
+serversTransport:
+  forwardingTimeouts:
+    dialTimeout: 5s
+    responseHeaderTimeout: 30s
+
 providers:
   file:
     filename: /etc/traefik/dynamic.yaml

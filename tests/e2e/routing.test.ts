@@ -73,6 +73,17 @@ describe("paths that only look like a prefix of the table", () => {
   );
 });
 
+describe("a backend that answers too slowly", () => {
+  // whoami sleeps for ?wait before it answers; the gateway gives up on the response headers after 30 s.
+  it("gets 504 from the gateway instead of holding the request open", async () => {
+    const started = Date.now();
+    const reply = await send({ path: "/v1/market-data/prices?wait=35s", token: tokenOf({ groups: ["/trader"] }), timeoutMs: 45_000 });
+    expect(reply.status).toBe(504);
+    expect(reply.backend).toBeNull();
+    expect(Date.now() - started).toBeLessThan(34_000);
+  }, 50_000);
+});
+
 describe("the host name", () => {
   it("is part of every rule: another Host header matches nothing", async () => {
     const reply = await send({ path: "/v1/me", token: tokenOf({ groups: ["/trader"] }), host: "elsewhere.example" });

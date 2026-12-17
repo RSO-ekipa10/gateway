@@ -26,7 +26,7 @@ describe("the routing table", () => {
     expect(hostless(chartRouters(docsOf(variant)))).toEqual(hostless(localRouters()));
   });
 
-  it("reaches every Service of the plan's routing table", () => {
+  it("reaches every Service of the platform", () => {
     const services = new Set(localRouters().map((router) => router.backend.split(":")[0]));
     for (const service of ["markets", "trading", "market-data", "tenants", "payments", "audit", "payment-provider", "identity", "web"]) {
       expect(services, service).toContain(service);
@@ -154,6 +154,16 @@ describe("Traefik and the backends", () => {
     expect(providers["kubernetesCRD"]["namespaces"]).toEqual(["gateway"]);
     expect(providers["kubernetesGateway"]["gateways"].map((gateway: { namespace: string }) => gateway.namespace)).toEqual(["gateway"]);
     expect(providers["kubernetesIngress"]["enabled"]).toBe(false);
+  });
+
+  it("give up on a backend after the connect and response-header timeouts of the chart values", () => {
+    const chart: Record<string, string> = {};
+    for (const arg of readYaml("helm/traefik-values.yaml")["additionalArguments"] as string[]) {
+      const timeout = /^--serversTransport\.forwardingTimeouts\.(\w+)=(\S+)$/.exec(arg);
+      if (timeout?.[1] && timeout[2]) chart[timeout[1]] = timeout[2];
+    }
+    expect(chart).toEqual({ dialTimeout: "5s", responseHeaderTimeout: "30s" });
+    expect(readYaml("local/traefik/traefik.yaml")["serversTransport"]["forwardingTimeouts"]).toEqual(chart);
   });
 
   it("run the Traefik of the chart values, tag and digest", () => {
