@@ -95,22 +95,26 @@ Building blocks: `strip-identity` (deletes the request headers that name a calle
 deletes a request header it sets to an empty value), `headers` (`Cache-Control: private, no-store`, so no browser or
 shared cache keeps an API answer), `rl-api`, `rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per
 client address, one per entry of `rateLimit`; trading's is the stricter one, requirement 23; creating tenants is 5 an
-hour in prod and refills every 10 s in the default values, so the local stack's tests can see it), `auth-user` and
-`auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with `?allowed_groups=platform-admin`), and `deny-all`
-(an `ipAllowList` that admits only a reserved documentation address, so it answers 403 to everyone).
+hour in prod and refills every 10 s in the default values, so the local stack's tests can see it), `policy-api`,
+`policy-trading`, `policy-public` and `policy-tenant-create` (the response header `RateLimit-Policy` of each limit in
+the form of the IETF draft on rate-limit headers: `"api";q=50;w=1` is 50 requests per 1-second window; the burst has
+no field there), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
+`?allowed_groups=platform-admin`), and `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
+so it answers 403 to everyone).
 
 Each class is one chain, in this order: `strip-identity` first on every chain, so no service ever gets an identity
-header from a client (the gateway sets none itself); then the response headers where the chain has them, so the 401,
-403 and 429 answers of the later entries carry them too:
+header from a client (the gateway sets none itself); then the response headers where the chain has them and the
+policy of the class's own limit, so the 401, 403 and 429 answers of the later entries carry them too. A chain names
+one policy only: a headers Middleware further out would overwrite the header of one further in.
 
 | Class | Chain |
 |---|---|
-| `public` | strip-identity, headers, rl-public |
-| `static`, `web` | strip-identity, rl-public |
-| `user` | strip-identity, headers, rl-api, auth-user |
-| `trading` | strip-identity, headers, rl-trading, auth-user |
-| `platform-admin` | strip-identity, headers, rl-api, auth-platform-admin |
-| `tenant-create` | strip-identity, headers, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count) |
+| `public` | strip-identity, headers, policy-public, rl-public |
+| `static`, `web` | strip-identity, policy-public, rl-public |
+| `user` | strip-identity, headers, policy-api, rl-api, auth-user |
+| `trading` | strip-identity, headers, policy-trading, rl-trading, auth-user |
+| `platform-admin` | strip-identity, headers, policy-api, rl-api, auth-platform-admin |
+| `tenant-create` | strip-identity, headers, policy-tenant-create, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count) |
 | `deny` | strip-identity, headers, deny-all |
 
 A rule attaches its chain as one `ExtensionRef` filter (`group: traefik.io`, `kind: Middleware`), which Traefik reads
@@ -231,7 +235,7 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 | `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
 | `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision |
-| `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header, the same flood on another API route does not, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again |
+| `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header and the policy, the same flood on another API route does not, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again; every route class answers the `RateLimit-Policy` of its limit, the 401 too, and a blocked path none |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
 
 What the proof found, each fixed in the chart and kept by a test:

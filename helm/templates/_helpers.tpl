@@ -46,6 +46,20 @@ capabilities:
 {{- printf "http://%s.%s.svc:%v/oauth2/auth" (include "gateway.authname" .) .Release.Namespace .Values.auth.port -}}
 {{- end -}}
 
+{{/* A rateLimit period (2000ms, 1s, 60m) in whole seconds: the w parameter of RateLimit-Policy has no fractions. */}}
+{{- define "gateway.periodSeconds" -}}
+{{- $period := toString . -}}
+{{- if hasSuffix "ms" $period -}}
+{{- $ms := trimSuffix "ms" $period | int -}}
+{{- if mod $ms 1000 -}}{{- fail (printf "rateLimit period %s: RateLimit-Policy needs whole seconds" $period) -}}{{- end -}}
+{{- div $ms 1000 -}}
+{{- else if hasSuffix "m" $period -}}
+{{- mul (trimSuffix "m" $period | int) 60 -}}
+{{- else -}}
+{{- trimSuffix "s" $period | int -}}
+{{- end -}}
+{{- end -}}
+
 {{/* The backend entry a route names, or a render error that says which route is wrong. Not for "self". */}}
 {{- define "gateway.backendOf" -}}
 {{- $be := index .root.Values.backends .route.backend -}}

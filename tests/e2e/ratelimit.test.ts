@@ -2,11 +2,24 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { send, sleep, tokenOf } from "../support/http.js";
 import type { Reply } from "../support/http.js";
+import { routeCases, tokenSpecFor } from "../support/table.js";
+import type { RouteClass } from "../support/table.js";
 
 // RateLimit per client address (helm/values.yaml, "rateLimit"): trading 10 a second with a burst of 20 (requirement
 // 23), the other API routes 50 a second with a burst of 100, creating a tenant 5 every 10 s with a burst of 5 (5 an hour
 // in prod). Each test starts after a pause, so every bucket is full again.
 const FLOOD = 100;
+
+// What each class announces in RateLimit-Policy with the default values: its own limit, quota q per w seconds.
+const POLICY: Record<RouteClass, string> = {
+  public: '"public";q=20;w=1',
+  static: '"public";q=20;w=1',
+  web: '"public";q=20;w=1',
+  user: '"api";q=50;w=1',
+  "platform-admin": '"api";q=50;w=1',
+  trading: '"trading";q=10;w=1',
+  "tenant-create": '"tenant-create";q=5;w=10',
+};
 
 const flood = (method: string, path: string): Promise<Reply[]> => {
   const token = tokenOf({ groups: ["/trader"] });
@@ -28,7 +41,25 @@ describe("rate limits", () => {
     for (const reply of limited) {
       expect(reply.backend).toBeNull();
       expect(reply.headers["cache-control"]).toBe("private, no-store");
+      expect(reply.headers["ratelimit-policy"]).toBe(POLICY.trading);
     }
+  });
+
+  it("are announced in RateLimit-Policy on every route class, the 401 included, and not on a blocked path", async () => {
+    for (const cls of Object.keys(POLICY) as RouteClass[]) {
+      const c = routeCases.find((routeCase) => routeCase.cls === cls);
+      if (!c) throw new Error(`no route case of the class ${cls}`);
+      const spec = tokenSpecFor(cls);
+      const reply = await send({ method: c.method, path: c.path, token: spec && tokenOf(spec) });
+      expect(reply.status, cls).toBe(200);
+      expect(reply.headers["ratelimit-policy"], cls).toBe(POLICY[cls]);
+    }
+    const anonymous = await send({ method: "GET", path: "/v1/me" });
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers["ratelimit-policy"]).toBe(POLICY.user);
+    const blocked = await send({ method: "GET", path: "/v1/internal/events" });
+    expect(blocked.status).toBe(403);
+    expect(blocked.headers["ratelimit-policy"]).toBeUndefined();
   });
 
   it("let the same flood through on another API route, whose burst is 100", async () => {

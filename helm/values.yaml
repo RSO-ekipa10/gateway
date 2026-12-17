@@ -172,7 +172,8 @@ routes:
 # counts on its own. Trading has the stricter limit (requirement 23). tenant-create counts only signed-in creations
 # (it comes after the token check), so a script cannot create tenants in a loop; values-prod.yaml makes it 5 an hour.
 # The short period here lets the local stack's tests see it refill. One address can be a whole NAT, so tenants keeps
-# exact limits of its own.
+# exact limits of its own. Each limit is announced in the response header RateLimit-Policy, whose window w counts
+# whole seconds, so a period in ms must be a multiple of 1000.
 rateLimit:
   api: { average: 50, period: 1s, burst: 100 }
   trading: { average: 10, period: 1s, burst: 20 }

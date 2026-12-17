@@ -68,6 +68,44 @@ describe("middlewares", () => {
   });
 });
 
+describe("RateLimit-Policy", () => {
+  const seconds = (period: string): number => {
+    const [, amount, unit] = /^(\d+)(ms|s|m)$/.exec(period) ?? [];
+    return Number(amount) * (unit === "m" ? 60 : unit === "ms" ? 0.001 : 1);
+  };
+
+  it.each(variants.map(([name]) => name))("%s: every limited chain announces its own limit, ahead of every limit", (variant) => {
+    const specs = new Map<string, Doc>(docsOf(variant).filter((doc) => doc["kind"] === "Middleware").map((doc) => [doc["metadata"]["name"], doc["spec"]]));
+    for (const [chain, spec] of specs) {
+      const members: string[] = (spec["chain"]?.["middlewares"] ?? []).map((member: Doc) => member["name"]);
+      const limits = members.filter((member) => member.startsWith("gateway-rl-"));
+      const policies = members.filter((member) => member.startsWith("gateway-policy-"));
+      if (limits.length === 0) {
+        expect(policies, chain).toEqual([]);
+        continue;
+      }
+      // tenant-create runs the api limit too; its own one is the last.
+      const own = (limits.at(-1) ?? "").replace("gateway-rl-", "");
+      expect(policies, chain).toEqual([`gateway-policy-${own}`]);
+      expect(members.indexOf(`gateway-policy-${own}`), chain).toBeLessThan(members.indexOf(limits[0] ?? ""));
+      const { average, period } = specs.get(`gateway-rl-${own}`)?.["rateLimit"] ?? {};
+      expect(specs.get(`gateway-policy-${own}`)?.["headers"]["customResponseHeaders"]).toEqual({ "RateLimit-Policy": `"${own}";q=${average};w=${seconds(period)}` });
+    }
+  });
+
+  it("needs a period of whole seconds", () => {
+    const helm = (period: string) =>
+      spawnSync("helm", ["template", "gateway", "helm", "--namespace", "gateway", "--set", `rateLimit.api.period=${period}`, "--show-only", "templates/middlewares.yaml"], {
+        cwd: ROOT,
+        encoding: "utf8",
+      });
+    expect(helm("2000ms").stdout).toContain(`RateLimit-Policy: '"api";q=50;w=2'`);
+    const fraction = helm("1500ms");
+    expect(fraction.status).not.toBe(0);
+    expect(fraction.stderr).toContain("RateLimit-Policy needs whole seconds");
+  });
+});
+
 describe("identity headers a client sends", () => {
   it.each(variants.map(([name]) => name))("%s: strip-identity deletes exactly them, first on every chain", (variant) => {
     const middlewares = docsOf(variant).filter((doc) => doc["kind"] === "Middleware");
