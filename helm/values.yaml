@@ -56,7 +56,7 @@ backends:
   # The web UI does not exist yet: "/" answers 500 until a Service of this name does.
   web: { service: web, port: 8080 }
 
-# The routing table of the plan (section 6), one HTTPRoute per entry. Each rule names a class, which decides the
+# The routing table, one HTTPRoute per entry. Each rule names a class, which decides the
 # Middleware chain it gets, and its matches: a path prefix unless "type: Exact", for any method unless "method" is set.
 # When several matches fit a request, the most specific one wins: an exact path before a prefix, a longer prefix before
 # a shorter one, a match with a method before one without.
@@ -185,7 +185,8 @@ rateLimit:
 auth:
   image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
   pullPolicy: IfNotPresent
-  # One replica by default, two only for a high-availability demo; the schema allows at most two.
+  # One replica by default, two in prod (ADR-063); the schema allows at most two. With two, the chart adds a
+  # PodDisruptionBudget and rolls out without a surge.
   replicaCount: 1
   port: 4180
   realm: chance

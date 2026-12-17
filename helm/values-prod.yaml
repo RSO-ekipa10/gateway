@@ -14,7 +14,8 @@ rateLimit:
   tenant-create: { average: 5, period: 60m, burst: 5 }
 
 auth:
-  replicaCount: 1
+  # Two, like Traefik: a valid token must get through while one Pod is lost or replaced (ADR-063).
+  replicaCount: 2
   resources:
     requests:
       cpu: 10m

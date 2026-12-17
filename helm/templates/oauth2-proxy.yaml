@@ -19,11 +19,18 @@ metadata:
     app.kubernetes.io/name: oauth2-proxy
 spec:
   replicas: {{ .Values.auth.replicaCount }}
+  {{- /* With two replicas one goes down before its successor starts, so a rollout needs no third Pod on the small
+         node (ADR-063); a single replica starts its successor first, or the token check would be gone meanwhile. */}}
   strategy:
     type: RollingUpdate
     rollingUpdate:
+      {{- if gt (int .Values.auth.replicaCount) 1 }}
+      maxSurge: 0
+      maxUnavailable: 1
+      {{- else }}
       maxSurge: 1
       maxUnavailable: 0
+      {{- end }}
   selector:
     matchLabels:
       {{- include "gateway.authSelectorLabels" . | nindent 6 }}

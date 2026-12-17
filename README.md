@@ -19,6 +19,7 @@ Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working def
 | TLS objects | cert-manager Issuer (Let's Encrypt HTTP-01 through the Gateway, or self-signed) and Certificate | [`helm/templates/certificate.yaml`](helm/templates/certificate.yaml) |
 | ReferenceGrant | Lets the routes in `gateway` name Services of the services' namespace, each by name | [`helm/templates/referencegrant.yaml`](helm/templates/referencegrant.yaml) |
 | NetworkPolicy | Off by default: admits only Traefik to oauth2-proxy | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
+| PodDisruptionBudgets | `minAvailable: 1` for oauth2-proxy when it runs more than one replica (prod), and for Traefik | [`helm/templates/pdb.yaml`](helm/templates/pdb.yaml); `podDisruptionBudget` in [`helm/traefik-values.yaml`](helm/traefik-values.yaml) |
 | Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
 
 ```
@@ -183,9 +184,9 @@ Every image is pinned by tag and digest.
 | actionlint | 1.7.12, image pinned by digest |
 | Pipeline actions | pinned by commit SHA (checkout v7.0.1, setup-node v7.1.0, setup-helm v5.0.1, upload-artifact v7.0.2), the SHAs of the organization's `service-ci-cd.yml` |
 
-Sizes: one replica each; Traefik requests 50m and 64Mi, limit 128Mi; oauth2-proxy requests 10m and 32Mi, limit 64Mi.
-The schema allows at most two oauth2-proxy replicas (a high-availability demo); the Traefik replicas are set in
-`traefik-values.yaml`.
+Sizes: two replicas each in prod (Traefik in `traefik-values.yaml`, oauth2-proxy in `values-prod.yaml`; one
+oauth2-proxy replica by default, at most two by the schema); per Pod, Traefik requests 50m and 64Mi, limit 128Mi, and
+oauth2-proxy 10m and 32Mi, limit 64Mi.
 
 ## Local checks
 
@@ -291,17 +292,23 @@ push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules
 
 - The `e2e` job pulls four public images (Traefik, oauth2-proxy, BusyBox, whoami) without logging in, so a registry's
   rate limit on a shared runner address can fail a run; running it again fixes that.
-
 - Auth fails closed when oauth2-proxy is down, by construction: Traefik's ForwardAuth answers 5xx when it cannot reach
-  its address and has no switch to let requests through, and every protected chain ends in an `auth-*` entry (the
-  tests prove the 401 without a token on every protected route). No test stops the oauth2-proxy container and looks.
-
+  its address and has no switch to let requests through, and every protected chain has an `auth-*` entry before the
+  backend (the tests prove the 401 without a token on every protected route). No test stops the oauth2-proxy container
+  and looks.
+- Two replicas of Traefik and of oauth2-proxy in prod, each with a PodDisruptionBudget of `minAvailable: 1` and
+  rolling updates with `maxSurge: 0`, `maxUnavailable: 1`: a rollout takes one Pod down before it starts the next, so
+  it never needs room for a third on the small node, and a drain waits until the other Pod is ready. Both replicas sit
+  on the one node until the cluster autoscaler adds a second, so they protect against the loss of a Pod and against
+  rollouts, not against the loss of the node.
 - The `helm test` on the HTTPS listener checks only that HTTP redirects (301); the rest is to be checked by hand on the
   HTTPS listener after the first install.
-- The services' namespace `prod` follows the plan's checklist (one namespace per environment holding all services);
-  `services.namespace` changes it.
+- The services run in one namespace, `prod`, which holds every service of the environment; `services.namespace`
+  changes it.
 - RateLimit counts per client address and per Traefik replica; `externalTrafficPolicy: Local` keeps the client
-  address on AKS. Behind a proxy Traefik does not trust, the address is the proxy's.
+  address on AKS. Behind a proxy Traefik does not trust, the address is the proxy's. With two replicas a client can get
+  up to twice a limit through, and `RateLimit-Policy` names the limit of one replica; for creating tenants, tenants
+  keeps the exact limit itself.
 - Traefik gives up on a backend after 5 s without a connection and after 30 s without response headers
   (`additionalArguments` in `traefik-values.yaml`) and answers 504. That is above every service's own budget for its
   calls (about 3 s per attempt, a few attempts), so a slow dependency ends in the service's own 503 or 504 first. A
