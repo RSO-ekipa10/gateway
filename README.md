@@ -10,7 +10,7 @@ Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working def
 
 | Part | What | Where |
 |---|---|---|
-| Traefik Proxy v3 | The proxy and the only pod with a public address. Reads Gateway API and Traefik CRDs. | Official Traefik chart, values in [`helm/traefik-values.yaml`](helm/traefik-values.yaml); namespace `gateway` |
+| Traefik Proxy v3 | The proxy and the only pod with a public address. Reads Gateway API and Traefik CRDs; metrics on 9464 inside the cluster only | Official Traefik chart, values in [`helm/traefik-values.yaml`](helm/traefik-values.yaml); namespace `gateway` |
 | GatewayClass `traefik` | Created by the Traefik chart | Traefik chart |
 | Gateway | One Gateway, an `http` and an `https` listener, hostname from a value | [`helm/templates/gateway.yaml`](helm/templates/gateway.yaml) |
 | HTTPRoutes | One per service, path matches, one filter per rule: the Middleware chain of the rule's class | [`helm/templates/httproutes.yaml`](helm/templates/httproutes.yaml), the table in [`helm/values.yaml`](helm/values.yaml) |
@@ -33,6 +33,27 @@ markets, trading, market-data, tenants, payments, audit, payment-provider, ident
 
 State: none. Everything is declared in the chart; the two secrets of oauth2-proxy are in the Secret `gateway-env`,
 and the certificate in the Secret `gateway-tls`.
+
+## Metrics
+
+Traefik exports its own Prometheus series (`traefik_*`: per entry point, per backend service, the process). They are
+not the `http_requests_*` family of the Node services, so only the port and the discovery follow the platform's
+convention. Everything is in [`helm/traefik-values.yaml`](helm/traefik-values.yaml):
+
+- **Where.** `/metrics` on the entry point `metrics`, container port 9464 (the chart's default is 9100). It is not
+  `web` or `websecure`, and `ports.metrics.expose.default: false` leaves it out of the LoadBalancer Service, so no
+  route of the Gateway and no public address reaches it. Scrapes are kept out of the access log and of the
+  entry-point request counters (`ports.metrics.observability`).
+- **Discovery.** The Traefik chart (42.3.1, `templates/_podtemplate.tpl`) writes `prometheus.io/scrape: "true"`,
+  `prometheus.io/path: /metrics` and `prometheus.io/port: "9464"` on its Pods from `metrics.prometheus.entryPoint`
+  and that entry point's port; the Prometheus of the platform keeps Pods with these annotations. A
+  `deployment.podAnnotations` with the same keys would repeat them, so there is none (a drift test checks it).
+- **NetworkPolicy.** This chart's policy selects only the oauth2-proxy Pods and the Traefik chart renders none, so
+  nothing stands between Prometheus and Traefik. A policy that selects the Traefik Pods denies whatever it does not
+  list: it would have to admit `web` and `websecure` from anywhere and 9464 from the `monitoring` namespace.
+- **Check.** Render the Traefik chart as in "Local checks": the Pod annotations name port 9464, and the Service still
+  lists only 80 and 443. In a cluster: `kubectl -n gateway port-forward deploy/traefik 9464`, then
+  `curl -s localhost:9464/metrics | head`. The local stack (`local/`) has no metrics entry point.
 
 ## Routes
 

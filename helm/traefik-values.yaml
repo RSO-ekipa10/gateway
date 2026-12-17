@@ -81,6 +81,25 @@ ports:
     port: 8443
     exposedPort: 443
     http: *hardening
+  # Prometheus scrapes 9464 on every Pod of the platform (the services' METRICS_PORT); the chart's own default is 9100.
+  # A port of its own, so /metrics is never on web or websecure, and expose false keeps it out of the LoadBalancer
+  # Service (false is the chart default, written down so an upgrade cannot flip it). The scrapes stay out of the access
+  # log and out of the entry-point counters, or every scrape would count as traffic.
+  metrics:
+    port: 9464
+    exposedPort: 9464
+    protocol: TCP
+    expose:
+      default: false
+    observability:
+      accessLogs: false
+      metrics: false
+
+# The chart writes prometheus.io/scrape, /port and /path on the Pod itself from this entry point's port
+# (templates/_podtemplate.tpl), so deployment.podAnnotations must not repeat them.
+metrics:
+  prometheus:
+    entryPoint: metrics
 
 # The public IP of the cluster. "Local" keeps the client address, which the RateLimit uses as its key.
 service:
