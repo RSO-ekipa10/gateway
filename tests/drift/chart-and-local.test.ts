@@ -138,6 +138,17 @@ describe("Traefik and the backends", () => {
     expect(Object.values(local["encodedCharacters"]).every((allowed) => allowed === false)).toBe(true);
   });
 
+  it("serve Prometheus metrics on an entry point of their own on 9464, which the LoadBalancer never exposes", () => {
+    const values = readYaml("helm/traefik-values.yaml");
+    const entryPoint: string = values["metrics"]["prometheus"]["entryPoint"];
+    expect(["web", "websecure"]).not.toContain(entryPoint);
+    const ports = values["ports"];
+    expect(ports[entryPoint]).toMatchObject({ port: 9464, expose: { default: false }, observability: { accessLogs: false, metrics: false } });
+    expect([ports["web"]["port"], ports["websecure"]["port"]]).not.toContain(9464);
+    // The chart derives the prometheus.io annotations from the entry point; a second set would repeat the keys.
+    expect(values["deployment"]["podAnnotations"]).toBeUndefined();
+  });
+
   it("read IngressRoutes and Middlewares only from the Gateway's namespace, so none made elsewhere becomes a route", () => {
     const providers = readYaml("helm/traefik-values.yaml")["providers"];
     expect(providers["kubernetesCRD"]["namespaces"]).toEqual(["gateway"]);
