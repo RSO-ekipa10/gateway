@@ -8,7 +8,10 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 export type Doc = Record<string, any>;
 
-/** The chart's objects as the pipeline renders them: release "gateway" in the namespace "gateway". */
+/**
+ * The chart's objects as the pipeline renders them (release "gateway" in the namespace "gateway") and as Kubernetes
+ * reads them: YAML 1.1, where a file mode such as 0400 is octal.
+ */
 export function render(extraArgs: string[] = []): Doc[] {
   const helm = spawnSync("helm", ["template", "gateway", "helm", "--namespace", "gateway", ...extraArgs], {
     cwd: ROOT,
@@ -16,7 +19,7 @@ export function render(extraArgs: string[] = []): Doc[] {
     maxBuffer: 16 * 1024 * 1024,
   });
   if (helm.status !== 0) throw new Error(`helm template failed:\n${helm.stderr}`);
-  return parseAllDocuments(helm.stdout)
+  return parseAllDocuments(helm.stdout, { version: "1.1" })
     .map((doc) => doc.toJS() as Doc | null)
     .filter((doc): doc is Doc => doc !== null && typeof doc === "object");
 }

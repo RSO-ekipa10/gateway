@@ -9,9 +9,20 @@ image:
   digest: sha256:f4bb143d1135a579b630ed491e17ec50f6f7c9c6a30585ff3d385471d2a86f5a
 versionOverride: v3.7.17
 
-# One replica; two only for a high-availability demo. The RateLimit counters are per replica.
+# Two replicas: the gateway is the only way in (ADR-063), so neither the loss of one Pod nor a rollout may leave it
+# without one. This release is installed only in prod. No surge: a rollout takes one Pod down before it starts the new
+# one, so it fits the small node, and the budget keeps one Pod through a node drain. TLS comes from cert-manager, so
+# the replicas share no ACME state. Each replica keeps its own RateLimit counters.
 deployment:
-  replicas: 1
+  replicas: 2
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
 
 # Small node: Traefik and oauth2-proxy together take about 100 to 150 MiB.
 resources:
@@ -100,6 +111,15 @@ ports:
 metrics:
   prometheus:
     entryPoint: metrics
+
+# Timeouts of the default servers transport, which every backend of the Gateway API routes uses; the chart has no key
+# for the static serversTransport, so they are arguments. 5 s to connect. 30 s for the response headers: longer than
+# any service's own budget for its calls (about 3 s per attempt, a few attempts), so the service answers its own 503
+# or 504 first and the gateway's 504 is the last resort. The idle timeout keeps its default (90 s).
+# local/traefik/traefik.yaml repeats both; the drift tests compare them.
+additionalArguments:
+  - --serversTransport.forwardingTimeouts.dialTimeout=5s
+  - --serversTransport.forwardingTimeouts.responseHeaderTimeout=30s
 
 # The public IP of the cluster. "Local" keeps the client address, which the RateLimit uses as its key.
 service:

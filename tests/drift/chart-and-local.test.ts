@@ -26,7 +26,7 @@ describe("the routing table", () => {
     expect(hostless(chartRouters(docsOf(variant)))).toEqual(hostless(localRouters()));
   });
 
-  it("reaches every Service of the plan's routing table", () => {
+  it("reaches every Service of the platform", () => {
     const services = new Set(localRouters().map((router) => router.backend.split(":")[0]));
     for (const service of ["markets", "trading", "market-data", "tenants", "payments", "audit", "payment-provider", "identity", "web"]) {
       expect(services, service).toContain(service);
@@ -68,6 +68,44 @@ describe("middlewares", () => {
   });
 });
 
+describe("RateLimit-Policy", () => {
+  const seconds = (period: string): number => {
+    const [, amount, unit] = /^(\d+)(ms|s|m)$/.exec(period) ?? [];
+    return Number(amount) * (unit === "m" ? 60 : unit === "ms" ? 0.001 : 1);
+  };
+
+  it.each(variants.map(([name]) => name))("%s: every limited chain announces its own limit, ahead of every limit", (variant) => {
+    const specs = new Map<string, Doc>(docsOf(variant).filter((doc) => doc["kind"] === "Middleware").map((doc) => [doc["metadata"]["name"], doc["spec"]]));
+    for (const [chain, spec] of specs) {
+      const members: string[] = (spec["chain"]?.["middlewares"] ?? []).map((member: Doc) => member["name"]);
+      const limits = members.filter((member) => member.startsWith("gateway-rl-"));
+      const policies = members.filter((member) => member.startsWith("gateway-policy-"));
+      if (limits.length === 0) {
+        expect(policies, chain).toEqual([]);
+        continue;
+      }
+      // tenant-create runs the api limit too; its own one is the last.
+      const own = (limits.at(-1) ?? "").replace("gateway-rl-", "");
+      expect(policies, chain).toEqual([`gateway-policy-${own}`]);
+      expect(members.indexOf(`gateway-policy-${own}`), chain).toBeLessThan(members.indexOf(limits[0] ?? ""));
+      const { average, period } = specs.get(`gateway-rl-${own}`)?.["rateLimit"] ?? {};
+      expect(specs.get(`gateway-policy-${own}`)?.["headers"]["customResponseHeaders"]).toEqual({ "RateLimit-Policy": `"${own}";q=${average};w=${seconds(period)}` });
+    }
+  });
+
+  it("needs a period of whole seconds", () => {
+    const helm = (period: string) =>
+      spawnSync("helm", ["template", "gateway", "helm", "--namespace", "gateway", "--set", `rateLimit.api.period=${period}`, "--show-only", "templates/middlewares.yaml"], {
+        cwd: ROOT,
+        encoding: "utf8",
+      });
+    expect(helm("2000ms").stdout).toContain(`RateLimit-Policy: '"api";q=50;w=2'`);
+    const fraction = helm("1500ms");
+    expect(fraction.status).not.toBe(0);
+    expect(fraction.stderr).toContain("RateLimit-Policy needs whole seconds");
+  });
+});
+
 describe("identity headers a client sends", () => {
   it.each(variants.map(([name]) => name))("%s: strip-identity deletes exactly them, first on every chain", (variant) => {
     const middlewares = docsOf(variant).filter((doc) => doc["kind"] === "Middleware");
@@ -91,11 +129,33 @@ describe("oauth2-proxy", () => {
     for (const key of ["OAUTH2_PROXY_OIDC_JWKS_URL", "OAUTH2_PROXY_REDEEM_URL"]) {
       chart[key] = (chart[key] ?? "").replace("http://identity.prod.svc:8080", "http://idp:8080");
     }
-    const { OAUTH2_PROXY_CLIENT_SECRET: clientSecret, OAUTH2_PROXY_COOKIE_SECRET: cookieSecret, ...settings } = compose()["services"]["gateway-oauth2-proxy"]["environment"];
-    // The two secrets come from the Secret gateway-env in the cluster and from each test run here.
-    expect(clientSecret).toMatch(/^\$\{OAUTH2_PROXY_CLIENT_SECRET:\?/);
-    expect(cookieSecret).toMatch(/^\$\{OAUTH2_PROXY_COOKIE_SECRET:\?/);
-    expect(settings).toEqual(chart);
+    expect(compose()["services"]["gateway-oauth2-proxy"]["environment"]).toEqual(chart);
+  });
+
+  it.each(variants.map(([name]) => name))("%s: reads its two secrets from files of the mounted Secret, never from the environment", (variant) => {
+    const files = {
+      OAUTH2_PROXY_CLIENT_SECRET_FILE: "/run/secrets/app/OAUTH2_PROXY_CLIENT_SECRET",
+      OAUTH2_PROXY_COOKIE_SECRET_FILE: "/run/secrets/app/OAUTH2_PROXY_COOKIE_SECRET",
+    };
+    const docs = docsOf(variant);
+    const settings: Record<string, string> = docs.find((doc) => doc["kind"] === "ConfigMap" && doc["metadata"]["name"] === "gateway-oauth2-proxy")?.["data"];
+    const local: Doc = compose()["services"]["gateway-oauth2-proxy"];
+    for (const env of [settings, local["environment"]]) {
+      expect(env).toMatchObject(files);
+      expect(Object.keys(env)).not.toContain("OAUTH2_PROXY_CLIENT_SECRET");
+      expect(Object.keys(env)).not.toContain("OAUTH2_PROXY_COOKIE_SECRET");
+    }
+
+    const pod: Doc = docs.find((doc) => doc["kind"] === "Deployment" && doc["metadata"]["name"] === "gateway-oauth2-proxy")?.["spec"]["template"]["spec"];
+    const [container] = pod["containers"] as Doc[];
+    expect(container?.["envFrom"]).toEqual([{ configMapRef: { name: "gateway-oauth2-proxy" } }]);
+    expect(container?.["env"]).toBeUndefined();
+    expect(pod["volumes"]).toEqual([{ name: "app-secrets", secret: { secretName: "gateway-env", defaultMode: 0o400 } }]);
+    expect(container?.["volumeMounts"]).toEqual([{ name: "app-secrets", mountPath: "/run/secrets/app", readOnly: true }]);
+    // 0400 files belong to root; the Pod's fsGroup becomes their group and lets the container's user read them.
+    expect(pod["securityContext"]["fsGroup"]).toBe(pod["securityContext"]["runAsGroup"]);
+    // Locally the same folder, read-only, filled by each test run.
+    expect(local["volumes"]).toEqual([expect.stringMatching(/:\/run\/secrets\/app:ro$/)]);
   });
 
   it("uses the chart's image, tag and digest", () => {
@@ -154,6 +214,16 @@ describe("Traefik and the backends", () => {
     expect(providers["kubernetesCRD"]["namespaces"]).toEqual(["gateway"]);
     expect(providers["kubernetesGateway"]["gateways"].map((gateway: { namespace: string }) => gateway.namespace)).toEqual(["gateway"]);
     expect(providers["kubernetesIngress"]["enabled"]).toBe(false);
+  });
+
+  it("give up on a backend after the connect and response-header timeouts of the chart values", () => {
+    const chart: Record<string, string> = {};
+    for (const arg of readYaml("helm/traefik-values.yaml")["additionalArguments"] as string[]) {
+      const timeout = /^--serversTransport\.forwardingTimeouts\.(\w+)=(\S+)$/.exec(arg);
+      if (timeout?.[1] && timeout[2]) chart[timeout[1]] = timeout[2];
+    }
+    expect(chart).toEqual({ dialTimeout: "5s", responseHeaderTimeout: "30s" });
+    expect(readYaml("local/traefik/traefik.yaml")["serversTransport"]["forwardingTimeouts"]).toEqual(chart);
   });
 
   it("run the Traefik of the chart values, tag and digest", () => {

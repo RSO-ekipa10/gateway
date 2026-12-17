@@ -1,5 +1,6 @@
-# The values of the official Traefik chart belong to its own release, not to this chart.
+# The values of the official Traefik and cert-manager charts belong to their own releases, not to this chart.
 traefik-values.yaml
+cert-manager-values.yaml
 .DS_Store
 *.swp
 *.tmp

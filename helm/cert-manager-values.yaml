@@ -1,0 +1,50 @@
+# Values of the official cert-manager chart (oci://quay.io/jetstack/charts/cert-manager, v1.21.3, which runs
+# cert-manager v1.21.3): its own Helm release "cert-manager" in the namespace "cert-manager". The pipeline installs it
+# after the Gateway API CRDs and before Traefik and this chart (.github/workflows/ci-cd.yml, prerequisite-charts).
+# Whatever is not set here keeps the chart's default.
+
+# The CRDs (Certificate, Issuer, ...) are templates of the release, so a chart upgrade upgrades them as well; keep (the
+# default, written down so an upgrade cannot flip it) leaves them, and with them every Certificate and the ACME
+# account key, in place when the release is uninstalled.
+crds:
+  enabled: true
+  keep: true
+
+# The Issuer of templates/certificate.yaml solves HTTP-01 through the Gateway: cert-manager adds a temporary HTTPRoute
+# to its http listener. This needs the Gateway API CRDs in the cluster before cert-manager starts.
+config:
+  gatewayAPI:
+    enabled: true
+
+# Per component: the image of v1.21.3, pinned by the digest of its multi-arch index on quay.io (with a digest and no
+# tag the chart renders quay.io/jetstack/<image>@sha256:...; a new chart version needs all five again, README "Update a
+# prerequisite"), and small requests with a memory limit and no CPU limit, as for the services, since the node is small
+# (ADR-039). Raise a limit when its Pod is OOMKilled.
+image:
+  digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc # cert-manager-controller
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 128Mi }
+webhook:
+  image:
+    digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458 # cert-manager-webhook
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }
+cainjector:
+  image:
+    digest: sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f # cert-manager-cainjector
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+# The HTTP-01 solver Pods that cert-manager starts during an issuance; the controller gives them its default sizes.
+acmesolver:
+  image:
+    digest: sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7 # cert-manager-acmesolver
+# The Job that waits after each install until the API answers.
+startupapicheck:
+  image:
+    digest: sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1 # cert-manager-startupapicheck
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }

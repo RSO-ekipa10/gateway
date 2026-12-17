@@ -1,10 +1,12 @@
 {{- /*
-Traefik Middlewares: the building blocks first (identity headers out, response headers, one rate limit per entry of
-.Values.rateLimit, the token checks, the deny-all), then one chain per route class. A route rule attaches exactly one
-chain as an ExtensionRef filter. A chain runs its entries in order. strip-identity comes first on every chain: it
-deletes the request headers that name a caller (a headers Middleware deletes a request header it sets to ""), so a
-client cannot hand a service an identity its token does not give it. The response headers come next, so the 401, 403
-and 429 answers of the later entries carry them too.
+Traefik Middlewares: the building blocks first (identity headers out, response headers, one rate limit and one
+RateLimit-Policy header per entry of .Values.rateLimit, the token checks, the deny-all), then one chain per route
+class. A route rule attaches exactly one chain as an ExtensionRef filter. A chain runs its entries in order.
+strip-identity comes first on every chain: it deletes the request headers that name a caller (a headers Middleware
+deletes a request header it sets to ""), so a client cannot hand a service an identity its token does not give it.
+The response headers come next, so the 401, 403 and 429 answers of the later entries carry them too. The same goes
+for the policy, which names the class's own limit: only one, since an outer headers Middleware overwrites the
+header an inner one set.
 */ -}}
 {{- $fullname := include "gateway.fullname" . -}}
 {{- $labels := include "gateway.labels" . -}}
@@ -24,15 +26,18 @@ and 429 answers of the later entries carry them too.
 -}}
 {{- range $name, $limit := .Values.rateLimit }}
 {{- $_ := set $blocks (printf "rl-%s" $name) (dict "rateLimit" (pick $limit "average" "period" "burst")) }}
+{{- /* The IETF draft's form: "api";q=50;w=1 is 50 requests a second; the burst has no field there. */}}
+{{- $policy := printf "%q;q=%d;w=%s" $name ($limit.average | int) (include "gateway.periodSeconds" $limit.period) }}
+{{- $_ := set $blocks (printf "policy-%s" $name) (dict "headers" (dict "customResponseHeaders" (dict "RateLimit-Policy" $policy))) }}
 {{- end }}
 {{- $chains := dict
-  "public" (list "strip-identity" "headers" "rl-public")
-  "static" (list "strip-identity" "rl-public")
-  "web" (list "strip-identity" "rl-public")
-  "user" (list "strip-identity" "headers" "rl-api" "auth-user")
-  "trading" (list "strip-identity" "headers" "rl-trading" "auth-user")
-  "platform-admin" (list "strip-identity" "headers" "rl-api" "auth-platform-admin")
-  "tenant-create" (list "strip-identity" "headers" "rl-api" "auth-user" "rl-tenant-create")
+  "public" (list "strip-identity" "headers" "policy-public" "rl-public")
+  "static" (list "strip-identity" "policy-public" "rl-public")
+  "web" (list "strip-identity" "policy-public" "rl-public")
+  "user" (list "strip-identity" "headers" "policy-api" "rl-api" "auth-user")
+  "trading" (list "strip-identity" "headers" "policy-trading" "rl-trading" "auth-user")
+  "platform-admin" (list "strip-identity" "headers" "policy-api" "rl-api" "auth-platform-admin")
+  "tenant-create" (list "strip-identity" "headers" "policy-tenant-create" "rl-api" "auth-user" "rl-tenant-create")
   "deny" (list "strip-identity" "headers" "deny-all")
 -}}
 {{- range $name, $spec := $blocks }}

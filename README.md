@@ -12,6 +12,8 @@ Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working def
 |---|---|---|
 | Traefik Proxy v3 | The proxy and the only pod with a public address. Reads Gateway API and Traefik CRDs; metrics on 9464 inside the cluster only | Official Traefik chart, values in [`helm/traefik-values.yaml`](helm/traefik-values.yaml); namespace `gateway` |
 | GatewayClass `traefik` | Created by the Traefik chart | Traefik chart |
+| Gateway API CRDs | v1.6.3, Standard channel: Gateway, HTTPRoute, ReferenceGrant and the other kinds, and the admission policy `safe-upgrades` | Release file of kubernetes-sigs/gateway-api, applied cluster-wide by the pipeline |
+| cert-manager | Issues the certificate (Let's Encrypt HTTP-01 through the Gateway) | Official chart, values in [`helm/cert-manager-values.yaml`](helm/cert-manager-values.yaml); namespace `cert-manager` |
 | Gateway | One Gateway, an `http` and an `https` listener, hostname from a value | [`helm/templates/gateway.yaml`](helm/templates/gateway.yaml) |
 | HTTPRoutes | One per service, path matches, one filter per rule: the Middleware chain of the rule's class | [`helm/templates/httproutes.yaml`](helm/templates/httproutes.yaml), the table in [`helm/values.yaml`](helm/values.yaml) |
 | Middlewares | Response headers, rate limits, token checks, deny-all, and one chain per route class | [`helm/templates/middlewares.yaml`](helm/templates/middlewares.yaml) |
@@ -19,6 +21,7 @@ Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working def
 | TLS objects | cert-manager Issuer (Let's Encrypt HTTP-01 through the Gateway, or self-signed) and Certificate | [`helm/templates/certificate.yaml`](helm/templates/certificate.yaml) |
 | ReferenceGrant | Lets the routes in `gateway` name Services of the services' namespace, each by name | [`helm/templates/referencegrant.yaml`](helm/templates/referencegrant.yaml) |
 | NetworkPolicy | Off by default: admits only Traefik to oauth2-proxy | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
+| PodDisruptionBudgets | `minAvailable: 1` for oauth2-proxy when it runs more than one replica (prod), and for Traefik | [`helm/templates/pdb.yaml`](helm/templates/pdb.yaml); `podDisruptionBudget` in [`helm/traefik-values.yaml`](helm/traefik-values.yaml) |
 | Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
 
 ```
@@ -57,7 +60,7 @@ convention. Everything is in [`helm/traefik-values.yaml`](helm/traefik-values.ya
 
 ## Routes
 
-The routing table of the plan (section 6) and what the gateway checks on each route. The gateway is the coarse first
+The routing table and what the gateway checks on each route. The gateway is the coarse first
 line: it checks that a token is valid and, on the tenant list, that it carries the realm role `platform-admin`. Every
 service checks the token and the role again. No route checks a tenant role (token contract v2, ADR-059): that role is
 a group of the token's one organization (`organization.<alias>.groups`), a claim path that contains the alias, which
@@ -92,25 +95,29 @@ internal port 8081 and every service's health endpoints. A path that matches not
 
 Building blocks: `strip-identity` (deletes the request headers that name a caller, `X-Auth-Request-` and
 `X-Forwarded-` followed by `User`, `Email`, `Groups`, `Preferred-Username` or `Access-Token`; a headers Middleware
-deletes a request header it sets to an empty value), `headers` (`Cache-Control: private, no-store`, INF-02), `rl-api`,
-`rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per client address, one per entry of `rateLimit`;
-trading's is the stricter one, REQ-23; creating tenants is 5 an hour in prod and refills every 10 s in the default
-values, so the local stack's tests can see it), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
+deletes a request header it sets to an empty value), `headers` (`Cache-Control: private, no-store`, so no browser or
+shared cache keeps an API answer), `rl-api`, `rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per
+client address, one per entry of `rateLimit`; trading's is the stricter one, requirement 23; creating tenants is 5 an
+hour in prod and refills every 10 s in the default values, so the local stack's tests can see it), `policy-api`,
+`policy-trading`, `policy-public` and `policy-tenant-create` (the response header `RateLimit-Policy` of each limit in
+the form of the IETF draft on rate-limit headers: `"api";q=50;w=1` is 50 requests per 1-second window; the burst has
+no field there), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
 `?allowed_groups=platform-admin`), and `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
 so it answers 403 to everyone).
 
 Each class is one chain, in this order: `strip-identity` first on every chain, so no service ever gets an identity
-header from a client (the gateway sets none itself); then the response headers where the chain has them, so the 401,
-403 and 429 answers of the later entries carry them too:
+header from a client (the gateway sets none itself); then the response headers where the chain has them and the
+policy of the class's own limit, so the 401, 403 and 429 answers of the later entries carry them too. A chain names
+one policy only: a headers Middleware further out would overwrite the header of one further in.
 
 | Class | Chain |
 |---|---|
-| `public` | strip-identity, headers, rl-public |
-| `static`, `web` | strip-identity, rl-public |
-| `user` | strip-identity, headers, rl-api, auth-user |
-| `trading` | strip-identity, headers, rl-trading, auth-user |
-| `platform-admin` | strip-identity, headers, rl-api, auth-platform-admin |
-| `tenant-create` | strip-identity, headers, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count) |
+| `public` | strip-identity, headers, policy-public, rl-public |
+| `static`, `web` | strip-identity, policy-public, rl-public |
+| `user` | strip-identity, headers, policy-api, rl-api, auth-user |
+| `trading` | strip-identity, headers, policy-trading, rl-trading, auth-user |
+| `platform-admin` | strip-identity, headers, policy-api, rl-api, auth-platform-admin |
+| `tenant-create` | strip-identity, headers, policy-tenant-create, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count) |
 | `deny` | strip-identity, headers, deny-all |
 
 A rule attaches its chain as one `ExtensionRef` filter (`group: traefik.io`, `kind: Middleware`), which Traefik reads
@@ -132,11 +139,15 @@ when the answer is 2xx; any other answer goes back to the client.
 | `OIDC_GROUPS_CLAIM` | `realm_access.roles` | oauth2-proxy accepts a dotted path into the token for the groups, so the realm role `platform-admin` is its group (`trader` and `tenant-admin` are organization groups since token contract v2 and are not checked here) |
 | `OIDC_EMAIL_CLAIM` | `sub` | a service token has no e-mail address, and an unverified one would be refused |
 | `SKIP_CLAIMS_FROM_PROFILE_URL`, `EMAIL_DOMAINS` | `true`, `*` | no user-info call; no e-mail domain filter |
-| `CLIENT_SECRET`, `COOKIE_SECRET` | from the Secret `gateway-env` | required by oauth2-proxy although no login flow is used; never in values |
+| `CLIENT_SECRET_FILE`, `COOKIE_SECRET_FILE` | `/run/secrets/app/OAUTH2_PROXY_CLIENT_SECRET` and `.../OAUTH2_PROXY_COOKIE_SECRET`: the files of the Secret `gateway-env`, mounted read-only (`defaultMode: 0400`, readable through the Pod's `fsGroup`) | required by oauth2-proxy although no login flow is used; never in values and never in the environment, where `kubectl describe` and child processes would see them (ADR-064) |
 
 The role a route needs is the query string of its ForwardAuth address: `/oauth2/auth?allowed_groups=platform-admin`,
 the one role class there is. Answers: `202` for a valid token with a listed role (or no role required), `401` for a
 missing or invalid token (bad signature, issuer, audience or expiry), `403` for a valid token without the role.
+
+The gateway's own answers (401 and 403 of the token check, 403 of `deny-all`, 429 of a rate limit, 504 of a backend
+timeout) are plain answers of Traefik and oauth2-proxy, not `application/problem+json`. Clients branch on the status
+code; only the services' answers carry problem details.
 
 **Checked** behind a real Traefik with exactly the settings the chart renders, a stub key set and tokens signed by the
 tests ([Local proof](#local-proof), `tests/e2e/auth.test.ts`): every expectation above holds, among them a trader's
@@ -157,14 +168,22 @@ over the redirect. Issuers (`tls.issuer.type`): `acme` (Let's Encrypt; staging b
 `values-prod.yaml`), `selfSigned` (`values-dev.yaml`), `existing` (an Issuer or ClusterIssuer that already exists).
 `tls.enabled: false` removes the HTTPS listener, the redirect and the certificate objects.
 
+The values name `chance.example`; the pipeline sets `hostname` at deploy from the organization variable `PUBLIC_HOST`
+and the ACME contact address from the organization secret `ACME_EMAIL` ("Deploy"). The host name must also resolve to
+the public IP of the Traefik Service before the first certificate can be issued.
+
 ## Versions
 
-Every image is pinned by tag and digest.
+Every image is pinned by tag and digest. The charts and the CRD bundle the pipeline installs are pinned by version and
+by the sha256 of the downloaded file (`.github/workflows/ci-cd.yml`), so a release file that moved or a chart version
+published again stops the run.
 
 | Part | Version |
 |---|---|
-| Traefik Helm chart | 42.3.1 (2026-11-06), archive `sha256:984969e5...6218dcd` |
+| Traefik Helm chart | 42.3.1 (2026-11-06), archive `sha256:984969e5...6218dcd`; its `crds/` holds only the `traefik.io` and `hub.traefik.io` CRDs |
 | Traefik Proxy | v3.7.17, `sha256:f4bb143d...a86f5a` (the chart's appVersion) |
+| Gateway API CRDs | v1.6.3, Standard channel, `standard-install.yaml` `sha256:356c2b8e...eff977fe5`: 10 CRDs and the ValidatingAdmissionPolicy `safe-upgrades` with its binding. Traefik 3.7 documents support for v1.6.3 of the Standard channel; the release has only the two install files (standard and experimental), no chart |
+| cert-manager | v1.21.3, chart `oci://quay.io/jetstack/charts/cert-manager`, archive `sha256:9ec67938...bb373a17`; its five images (controller, webhook, cainjector, acmesolver, startupapicheck) pinned by the digest of their multi-arch index in `helm/cert-manager-values.yaml`; the HTTP-01 solver through the Gateway API with `config.gatewayAPI.enabled` |
 | ExtensionRef filters | `group: traefik.io`, `kind: Middleware`, read through Traefik's CRD provider (`loadMiddlewares` in `pkg/provider/kubernetes/gateway/httproute.go`, v3.7.17) |
 | Route precedence in Traefik | an exact path, then the longer prefix, then a method (`buildMatchRule` in the same file: exact +100000, prefix +10000 and 100 per character, method +1000) |
 | ReferenceGrant | honoured for backends in another namespace (`isReferenceGranted` in the same file) |
@@ -175,14 +194,68 @@ Every image is pinned by tag and digest.
 | actionlint | 1.7.12, image pinned by digest |
 | Pipeline actions | pinned by commit SHA (checkout v7.0.1, setup-node v7.1.0, setup-helm v5.0.1, upload-artifact v7.0.2), the SHAs of the organization's `service-ci-cd.yml` |
 
-Sizes: one replica each; Traefik requests 50m and 64Mi, limit 128Mi; oauth2-proxy requests 10m and 32Mi, limit 64Mi.
-The schema allows at most two oauth2-proxy replicas (a high-availability demo); the Traefik replicas are set in
-`traefik-values.yaml`.
+Sizes: two replicas each in prod (Traefik in `traefik-values.yaml`, oauth2-proxy in `values-prod.yaml`; one
+oauth2-proxy replica by default, at most two by the schema); per Pod, Traefik requests 50m and 64Mi, limit 128Mi, and
+oauth2-proxy 10m and 32Mi, limit 64Mi. cert-manager (`cert-manager-values.yaml`): the controller and the cainjector
+request 10m and 32Mi with a 128Mi limit, the webhook and the startup check 10m and 16Mi with 64Mi. No CPU limits, as
+for the services; a Pod that is OOMKilled gets a higher memory limit.
+
+## Deploy
+
+The organization's shared pipeline deploys the gateway like a service (`.github/workflows/ci-cd.yml`, "Pipeline"), on
+a push to `main` and on a manual run, once `deploy: false` is removed. Namespaces: Traefik and this chart in `gateway`,
+cert-manager in `cert-manager`, the services in `prod`. Before anything changes, the deploy stops when the release
+`gateway`, `cert-manager` or `traefik` is stuck from an interrupted deploy, and prints the fix. Then, each step only
+after the one before succeeded:
+
+| # | What | How (shared workflow, deploy job) |
+|---|---|---|
+| 1 | Gateway API CRDs v1.6.3 (cluster-wide), before cert-manager and Traefik start | `prerequisite-manifests`: the file is downloaded, its sha256 checked against the pin, applied server-side (field manager `ci-cd`); the job waits until the CRDs are Established |
+| 2 | cert-manager v1.21.3 with its CRDs | `prerequisite-charts`, first line: the archive checked against its sha256, `helm upgrade --install` into `cert-manager` (created when missing) with `helm/cert-manager-values.yaml`, `--rollback-on-failure --wait` |
+| 3 | Traefik, chart 42.3.1, with its CRDs and the GatewayClass | second line: the same for the release `traefik` in `gateway`; the CRDs of its `crds/` folder are applied server-side first (Helm installs them once and never upgrades them) and the release runs with `--skip-crds`; with `helm/traefik-values.yaml` |
+| 4 | The Secret `gateway-env` from the organization secret `GATEWAY_ENV` | secret `app-env`, values masked in the log |
+| 5 | This chart, release `gateway` in `gateway` | `values-prod.yaml`, then `hostname` from `PUBLIC_HOST` (input `host-values`), `tls.issuer.acme.email` from the organization secret `ACME_EMAIL` (secret `secret-values`: masked in the log and passed to Helm as a file; an empty value stops the deploy) and `podAnnotations.checksum/app-env` from the pipeline; `--rollback-on-failure --wait` |
+| 6 | Smoke test | `helm test gateway`; when it fails, the release `gateway` is rolled back (cert-manager, Traefik and the CRDs stay as installed) |
+
+The pull request's `pipeline / test` downloads the same files, checks the same digests and validates them, so a wrong
+pin fails before the merge. Once by hand, before the first deploy:
+
+- the namespace `gateway`, as for `prod` (the deploy only checks that it exists);
+- the organization variable `PUBLIC_HOST` (a host name only, no scheme or path), the organization secret `ACME_EMAIL`
+  (the contact address of the Let's Encrypt account; a secret, so it shows neither in this public repository nor in
+  its run logs) and the organization secret `GATEWAY_ENV` ("Not done yet"), all visible to this repository;
+- after the first deploy, the DNS name `PUBLIC_HOST` pointed at the external IP of the Service `traefik` in `gateway`.
+  The Certificate becomes Ready once that name resolves and the `http` listener answers on port 80 from the internet.
+
+The release name has to be `gateway` and the namespace `gateway`: `traefik-values.yaml` lets Traefik serve only that
+Gateway, and the smoke test and `smokeTest.traefikAddress` name the Service `traefik` in `gateway`.
+
+### Update a prerequisite
+
+A new version of the Gateway API CRDs, cert-manager or Traefik changes its line in `.github/workflows/ci-cd.yml`: the
+version and the sha256 of the new file together (Dependabot sees neither). For Traefik also `TRAEFIK_CHART_VERSION` in
+`chart-ci.yml` (its step "Same Traefik version as the deploy" fails while the two differ) and `traefik-values.yaml`
+when the chart's values changed; for the Gateway API also the version Traefik supports ("Versions"); for cert-manager
+also the five image digests in `cert-manager-values.yaml`. The pins:
+
+```bash
+mkdir -p /tmp/pin
+curl -fsSL https://github.com/kubernetes-sigs/gateway-api/releases/download/vX.Y.Z/standard-install.yaml | sha256sum
+helm pull oci://quay.io/jetstack/charts/cert-manager --version vX.Y.Z -d /tmp/pin && sha256sum /tmp/pin/cert-manager-vX.Y.Z.tgz
+helm pull traefik --repo https://traefik.github.io/charts --version X.Y.Z -d /tmp/pin && sha256sum /tmp/pin/traefik-X.Y.Z.tgz
+# the multi-arch index digest of each cert-manager image
+docker buildx imagetools inspect quay.io/jetstack/cert-manager-controller:vX.Y.Z --format '{{.Manifest.Digest}}'
+# ... the same for cert-manager-webhook, -cainjector, -acmesolver and -startupapicheck
+```
+
+Traefik's own CRDs need nothing by hand: the pipeline applies its `crds/` folder before every Traefik release, so a
+chart upgrade brings its new CRDs. A manual run (input `sha`) installs the prerequisites of the newest `ci-cd.yml` on
+`main` with the values files of the commit it deploys; a prerequisite goes back by reverting its line on `main`.
 
 ## Local checks
 
 No cluster is needed. Helm 4 and kubeconform v0.8.0 render the chart and check every object against the schemas of
-Kubernetes, the Gateway API and Traefik; the tests need Node.js 24, and the stack tests a Docker daemon.
+Kubernetes, the Gateway API, Traefik and cert-manager; the tests need Node.js 24, and the stack tests a Docker daemon.
 
 ```bash
 helm lint helm --namespace gateway --strict --values helm/values-prod.yaml
@@ -196,7 +269,9 @@ npm test     # the drift tests: the chart rendered by Helm against local/ (Helm,
 
 Run the render with `values-dev.yaml` too, and once for the Traefik chart with this repository's values (`helm template
 traefik traefik --repo https://traefik.github.io/charts --version 42.3.1 --namespace gateway --values
-helm/traefik-values.yaml`, into the same kubeconform). `values.schema.json` refuses an unknown key (so no
+helm/traefik-values.yaml`, into the same kubeconform). The cert-manager chart renders with `helm template cert-manager
+oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 --namespace cert-manager --values
+helm/cert-manager-values.yaml`; kubeconform finds no schema for its six CRDs and checks the rest. `values.schema.json` refuses an unknown key (so no
 `clientSecret`), an extra environment name with SECRET, PASSWORD, TOKEN, PRIVATE or CREDENTIAL in it, an image without
 a digest, a malformed host name, more than two oauth2-proxy replicas, a route class that does not exist and a path
 that does not start with `/`.
@@ -213,7 +288,8 @@ when the routes, their priorities, the Middlewares, oauth2-proxy's settings or t
 front of one echo container per backend Service (`traefik/whoami` v1.12.0, named like the chart's Services, on port
 8080), so a test sees which backend answered and what it received. A stub identity provider (BusyBox `httpd`) serves the
 public key of a key pair made for each run, and a discovery document, at Keycloak's paths; the tests sign their tokens
-with the private key. There is no cluster and no Keycloak.
+with the private key. oauth2-proxy reads two secrets made for each run from files mounted read-only at
+`/run/secrets/app`, the way it reads the Secret `gateway-env` in the cluster. There is no cluster and no Keycloak.
 
 ```bash
 npm run test:e2e    # starts the stack, runs the tests, removes every container (needs a Docker daemon)
@@ -222,12 +298,12 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 
 | Test file | What it shows |
 |---|---|
-| `tests/drift/chart-and-local.test.ts` | The routes with their priorities, the Middleware chains, oauth2-proxy's settings, the image pins and the entry points' request hardening are the same in the chart (rendered with the default, dev and prod values) and in `local/` |
-| `tests/e2e/routing.test.ts` | Every prefix of the plan's table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; paths that only look like a prefix reach no service; another host name matches nothing |
+| `tests/drift/chart-and-local.test.ts` | The routes with their priorities, the Middleware chains, oauth2-proxy's settings and its secrets as files at the same paths (never as environment variables), the image pins, the entry points' request hardening and the forwarding timeouts are the same in the chart (rendered with the default, dev and prod values) and in `local/` |
+| `tests/e2e/routing.test.ts` | Every prefix of the routing table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; paths that only look like a prefix reach no service; another host name matches nothing; a backend that holds its response headers back for more than 30 s gets the gateway's 504 |
 | `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
 | `tests/e2e/blocked.test.ts` | `/v1/internal`, `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision |
-| `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header, the same flood on another API route does not, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again |
+| `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header and the policy, the same flood on another API route does not, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again; every route class answers the `RateLimit-Policy` of its limit, the 401 too, and a blocked path none |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
 
 What the proof found, each fixed in the chart and kept by a test:
@@ -250,26 +326,38 @@ groups) but are not issued by Keycloak.
 ## Pipeline
 
 `.github/workflows/ci-cd.yml` runs on every pull request, every push to `main` and on a manual run. Its job
-`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false` and `namespace: gateway`; its job
-`chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml) for what the shared workflow does not check. On a
-push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules` passed.
+`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false`, `namespace: gateway`, the host and
+ACME values and the three prerequisites; its job `chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml)
+for what the shared workflow does not check. On a push to `main`, `pipeline` (and later its deploy) starts only after
+`chart-rules` passed.
 
 | Check | Steps |
 |---|---|
-| `pipeline / test` | workflow lint, Helm 4, `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
-| `chart-rules / test` | workflow lint, `npm ci`, ESLint, `tsc`, `helm lint --strict` with the default, dev and prod values, kubeconform with the Gateway API and Traefik schemas on this chart (dev, prod) and on the Traefik chart with `traefik-values.yaml`, the `helm test` hook, the drift tests |
+| `pipeline / test` | workflow lint, Helm 4, the host and ACME values (with the stand-in host `public-host.invalid` when the organization variable is not visible, and without the address, after a warning, when the organization secret `ACME_EMAIL` is not, as in a pull request from a fork or Dependabot), the Gateway API CRDs, cert-manager and Traefik downloaded, checked against their sha256 pins and validated with kubeconform (the CRDs themselves only parsed: kubeconform has no schema for `CustomResourceDefinition`), `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
+| `chart-rules / test` | workflow lint, `npm ci`, ESLint, `tsc`, `helm lint --strict` with the default, dev and prod values, the Traefik version the same as in `ci-cd.yml`, kubeconform with the Gateway API, Traefik and cert-manager schemas on this chart (dev, prod) and on the Traefik chart with `traefik-values.yaml`, the `helm test` hook, the drift tests |
 | `chart-rules / e2e` | `npm ci`, the tests against the Docker stack, the removal of leftover containers, the reports and logs kept for 7 days |
+| `pipeline / deploy` | once `deploy: false` is gone, on a push to `main` and on a manual run: "Deploy" |
+
+`chart-ci.yml` follows the shared workflow's style: every action pinned to a full commit SHA (the same SHAs), only
+`contents: read`, Helm 4, the same actionlint and kubeconform images by digest, `bash` as the shell. Its tool versions
+(`env`) are bumped by hand, as there.
 
 ## Not done yet
 
+- **First deploy.** Nothing has run in a cluster yet: `deploy: false` in `ci-cd.yml` keeps the deploy job off until
+  the one-time steps of "Deploy" are done.
+- **Public host and certificate.** Until the organization variable `PUBLIC_HOST` and the organization secret
+  `ACME_EMAIL` are set and visible to this repository, pull requests check with the stand-in host and without the
+  contact address, and a deploy would stop. The certificate also needs the DNS name pointed at the Traefik Service.
 - **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
   `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
-
 - **Web UI.** `/` goes to a Service `web` (port 8080) that does not exist yet; the route answers 500 until the UI is
   built and its Service has that name (`backends.web` in `helm/values.yaml`).
 - **Organization secret.** `GATEWAY_ENV` is not created; the pipeline turns it into the Secret `gateway-env`, which
-  holds the two oauth2-proxy secrets, and a hash of it into the Pod annotation `checksum/app-env` (value
-  `podAnnotations`), so oauth2-proxy restarts when the secrets change.
+  holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and `OAUTH2_PROXY_COOKIE_SECRET=...`), and a
+  hash of it into the Pod annotation `checksum/app-env` (value `podAnnotations`), so oauth2-proxy restarts when the
+  secrets change. Each value becomes its file as written, without a trailing newline; the cookie secret must be 16, 24
+  or 32 bytes, or oauth2-proxy does not start.
 - **Identity's NetworkPolicy.** oauth2-proxy fetches the signing keys from the identity Service in `prod`
   (`OAUTH2_PROXY_OIDC_JWKS_URL`). The identity chart's NetworkPolicy (off by default) admits the Traefik Pods of the
   namespace `gateway` and the Pods of its own namespace, but not oauth2-proxy yet. The `helm test` cannot show a
@@ -283,15 +371,28 @@ push to `main`, `pipeline` (and later its deploy) starts only after `chart-rules
 
 - The `e2e` job pulls four public images (Traefik, oauth2-proxy, BusyBox, whoami) without logging in, so a registry's
   rate limit on a shared runner address can fail a run; running it again fixes that.
-
 - Auth fails closed when oauth2-proxy is down, by construction: Traefik's ForwardAuth answers 5xx when it cannot reach
-  its address and has no switch to let requests through, and every protected chain ends in an `auth-*` entry (the
-  tests prove the 401 without a token on every protected route). No test stops the oauth2-proxy container and looks.
-
+  its address and has no switch to let requests through, and every protected chain has an `auth-*` entry before the
+  backend (the tests prove the 401 without a token on every protected route). No test stops the oauth2-proxy container
+  and looks.
+- Two replicas of Traefik and of oauth2-proxy in prod, each with a PodDisruptionBudget of `minAvailable: 1` and
+  rolling updates with `maxSurge: 0`, `maxUnavailable: 1`: a rollout takes one Pod down before it starts the next, so
+  it never needs room for a third on the small node, and a drain waits until the other Pod is ready. Both replicas sit
+  on the one node until the cluster autoscaler adds a second, so they protect against the loss of a Pod and against
+  rollouts, not against the loss of the node.
 - The `helm test` on the HTTPS listener checks only that HTTP redirects (301); the rest is to be checked by hand on the
   HTTPS listener after the first install.
-- The services' namespace `prod` follows the plan's checklist (one namespace per environment holding all services);
-  `services.namespace` changes it.
+- The services run in one namespace, `prod`, which holds every service of the environment; `services.namespace`
+  changes it.
 - RateLimit counts per client address and per Traefik replica; `externalTrafficPolicy: Local` keeps the client
-  address on AKS. Behind a proxy Traefik does not trust, the address is the proxy's.
+  address on AKS. Behind a proxy Traefik does not trust, the address is the proxy's. With two replicas a client can get
+  up to twice a limit through, and `RateLimit-Policy` names the limit of one replica; for creating tenants, tenants
+  keeps the exact limit itself.
+- Traefik gives up on a backend after 5 s without a connection and after 30 s without response headers
+  (`additionalArguments` in `traefik-values.yaml`) and answers 504. That is above every service's own budget for its
+  calls (about 3 s per attempt, a few attempts), so a slow dependency ends in the service's own 503 or 504 first. A
+  body that streams after the headers is not cut off.
 - Cache rules for the web UI (`index.html` not cached, hashed files cached long) belong to the web UI, not here.
+- Gateway API v1.7.0 is out, but Traefik 3.7 documents v1.6.3, so the install stays on v1.6.3.
+- The prerequisites are cluster-wide or shared: the Gateway API CRDs and cert-manager belong to this repository's
+  deploy alone. Another repository that listed them too would change them back and forth on every deploy of either.

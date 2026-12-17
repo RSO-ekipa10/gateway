@@ -8,9 +8,13 @@ import { AUDIENCE, ISSUER, newKeyPair } from "./tokens.js";
 
 const COMPOSE_FILE = join(ROOT, "local", "compose.yaml");
 const PROJECT = "gateway-e2e";
-/** Run files: the stub identity provider's documents and, after a run, the containers' logs. Ignored by git. */
+/**
+ * Run files: the stub identity provider's documents, oauth2-proxy's secrets and, after a run, the containers' logs.
+ * Ignored by git.
+ */
 const RUN_DIR = join(ROOT, ".run");
 const IDP_DIR = join(RUN_DIR, "idp");
+const SECRETS_DIR = join(RUN_DIR, "secrets");
 
 export interface StackInfo {
   /** Where Traefik's entry point "web" is published on this machine. */
@@ -28,13 +32,24 @@ function docker(args: string[], env: NodeJS.ProcessEnv = process.env): { status:
 
 const compose = (args: string[], env: NodeJS.ProcessEnv) => docker(["compose", "-p", PROJECT, "-f", COMPOSE_FILE, ...args], env);
 
-// Compose needs every required variable for any command; only "up" needs real values.
-const placeholders = (): NodeJS.ProcessEnv => ({
+// Compose needs every required variable for any command, even when the folders are gone.
+const composeEnv = (): NodeJS.ProcessEnv => ({
   ...process.env,
   GATEWAY_E2E_IDP_DIR: IDP_DIR,
-  OAUTH2_PROXY_CLIENT_SECRET: "unused",
-  OAUTH2_PROXY_COOKIE_SECRET: "unused",
+  GATEWAY_E2E_SECRETS_DIR: SECRETS_DIR,
 });
+
+/**
+ * Writes oauth2-proxy's two secrets as the mounted Secret gateway-env holds them: one file per key, without a trailing
+ * newline. oauth2-proxy refuses to start unless the cookie secret is 16, 24 or 32 bytes; 32 hex characters are.
+ */
+function writeSecrets(): void {
+  rmSync(SECRETS_DIR, { recursive: true, force: true });
+  // oauth2-proxy runs as 65532, not as the user of this run.
+  mkdirSync(SECRETS_DIR, { recursive: true, mode: 0o755 });
+  const secrets = { OAUTH2_PROXY_CLIENT_SECRET: randomBytes(16).toString("hex"), OAUTH2_PROXY_COOKIE_SECRET: randomBytes(16).toString("hex") };
+  for (const [key, value] of Object.entries(secrets)) writeFileSync(join(SECRETS_DIR, key), value, { mode: 0o444 });
+}
 
 /** Writes the stub identity provider's key set and discovery document at the paths Keycloak serves them. */
 function writeIdentityProvider(jwks: unknown): void {
@@ -61,11 +76,8 @@ function writeIdentityProvider(jwks: unknown): void {
 export function startStack(): StackInfo {
   const { privateKeyPem, jwks } = newKeyPair();
   writeIdentityProvider(jwks);
-  const env = {
-    ...placeholders(),
-    OAUTH2_PROXY_CLIENT_SECRET: randomBytes(16).toString("hex"),
-    OAUTH2_PROXY_COOKIE_SECRET: randomBytes(16).toString("hex"),
-  };
+  writeSecrets();
+  const env = composeEnv();
   // A killed run may have left the project behind.
   compose(["down", "-v", "--remove-orphans"], env);
   const up = compose(["up", "-d"], env);
@@ -77,11 +89,12 @@ export function startStack(): StackInfo {
 
 /** Keeps the containers' logs in .run/logs, removes the stack and whatever is left by name. */
 export function stopStack(): void {
-  const env = placeholders();
+  const env = composeEnv();
   mkdirSync(join(RUN_DIR, "logs"), { recursive: true });
   writeFileSync(join(RUN_DIR, "logs", "compose.log"), compose(["logs", "--no-color"], env).output);
   compose(["down", "-v", "--remove-orphans"], env);
   const leftovers = docker(["ps", "-a", "--filter", "name=gw-e2e-", "--format", "{{.Names}}"]).output.split("\n").filter(Boolean);
   if (leftovers.length > 0) docker(["rm", "-f", ...leftovers]);
   rmSync(IDP_DIR, { recursive: true, force: true });
+  rmSync(SECRETS_DIR, { recursive: true, force: true });
 }

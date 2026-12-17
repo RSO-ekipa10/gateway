@@ -6,12 +6,11 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-// Compose checks the required variables even for "down"; their values do not matter here.
+// Compose checks the required variables even for "down"; the folders need not exist.
 const env = {
   ...process.env,
   GATEWAY_E2E_IDP_DIR: join(here, "..", ".run", "idp"),
-  OAUTH2_PROXY_CLIENT_SECRET: "unused",
-  OAUTH2_PROXY_COOKIE_SECRET: "unused",
+  GATEWAY_E2E_SECRETS_DIR: join(here, "..", ".run", "secrets"),
 };
 
 const down = spawnSync("docker", ["compose", "-p", "gateway-e2e", "-f", join(here, "compose.yaml"), "down", "-v", "--remove-orphans"], {

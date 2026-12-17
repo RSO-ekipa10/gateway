@@ -187,6 +187,23 @@ http:
       rateLimit: { average: 20, period: 1s, burst: 60 }
     gateway-rl-tenant-create:
       rateLimit: { average: 5, period: 10s, burst: 5 }
+    # Each limit announced in the IETF draft's form: name, quota q per window w in seconds.
+    gateway-policy-api:
+      headers:
+        customResponseHeaders:
+          RateLimit-Policy: '"api";q=50;w=1'
+    gateway-policy-trading:
+      headers:
+        customResponseHeaders:
+          RateLimit-Policy: '"trading";q=10;w=1'
+    gateway-policy-public:
+      headers:
+        customResponseHeaders:
+          RateLimit-Policy: '"public";q=20;w=1'
+    gateway-policy-tenant-create:
+      headers:
+        customResponseHeaders:
+          RateLimit-Policy: '"tenant-create";q=5;w=10'
     gateway-auth-user:
       forwardAuth:
         address: http://gateway-oauth2-proxy:4180/oauth2/auth
@@ -202,29 +219,30 @@ http:
       ipAllowList:
         sourceRange: [192.0.2.1/32]
 
-    # One chain per class: strip-identity first on every one, then the response headers, so the 401, 403 and 429
-    # answers carry them too.
+    # One chain per class: strip-identity first on every one, then the response headers and the policy of the class's
+    # own limit, so the 401, 403 and 429 answers carry them too.
     gateway-public:
       chain:
-        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-public]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-policy-public, gateway-rl-public]
     gateway-static:
       chain:
-        middlewares: [gateway-strip-identity, gateway-rl-public]
+        middlewares: [gateway-strip-identity, gateway-policy-public, gateway-rl-public]
     gateway-web:
       chain:
-        middlewares: [gateway-strip-identity, gateway-rl-public]
+        middlewares: [gateway-strip-identity, gateway-policy-public, gateway-rl-public]
     gateway-user:
       chain:
-        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-api, gateway-auth-user]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-policy-api, gateway-rl-api, gateway-auth-user]
     gateway-trading:
       chain:
-        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-trading, gateway-auth-user]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-policy-trading, gateway-rl-trading, gateway-auth-user]
     gateway-platform-admin:
       chain:
-        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-api, gateway-auth-platform-admin]
+        middlewares: [gateway-strip-identity, gateway-headers, gateway-policy-api, gateway-rl-api, gateway-auth-platform-admin]
     gateway-tenant-create:
       chain:
-        middlewares: [gateway-strip-identity, gateway-headers, gateway-rl-api, gateway-auth-user, gateway-rl-tenant-create]
+        middlewares:
+          [gateway-strip-identity, gateway-headers, gateway-policy-tenant-create, gateway-rl-api, gateway-auth-user, gateway-rl-tenant-create]
     gateway-deny:
       chain:
         middlewares: [gateway-strip-identity, gateway-headers, gateway-deny-all]

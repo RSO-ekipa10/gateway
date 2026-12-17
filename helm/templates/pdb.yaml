@@ -1,0 +1,17 @@
+{{- /*
+Keeps one oauth2-proxy Pod through a node drain. Only with more than one replica: with one, minAvailable 1 would
+block every drain.
+*/ -}}
+{{- if gt (int .Values.auth.replicaCount) 1 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "gateway.authname" . }}
+  labels:
+    {{- include "gateway.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "gateway.authSelectorLabels" . | nindent 6 }}
+{{- end }}

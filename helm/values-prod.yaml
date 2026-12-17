@@ -1,5 +1,5 @@
-# Prod overrides (the AKS cluster). The pipeline sets the public host with --set-string and the ACME contact address
-# from the organization secret ACME_EMAIL; secrets come from the Secret gateway-env.
+# Prod overrides (the AKS cluster). The pipeline sets the public host from the organization variable PUBLIC_HOST and
+# the ACME contact address from the organization secret ACME_EMAIL; secrets come from the Secret gateway-env.
 hostname: chance.example
 
 tls:
@@ -14,7 +14,8 @@ rateLimit:
   tenant-create: { average: 5, period: 60m, burst: 5 }
 
 auth:
-  replicaCount: 1
+  # Two, like Traefik: a valid token must get through while one Pod is lost or replaced (ADR-063).
+  replicaCount: 2
   resources:
     requests:
       cpu: 10m
