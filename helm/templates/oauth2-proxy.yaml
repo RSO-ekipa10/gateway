@@ -41,7 +41,7 @@ spec:
         app.kubernetes.io/name: oauth2-proxy
       annotations:
         checksum/config: {{ include "gateway.authEnv" . | sha256sum | trunc 16 | quote }}
-        {{- /* The pipeline's podAnnotations (checksum/app-env) and auth.podAnnotations, each key once (podAnnotations
+        {{- /* podAnnotations and auth.podAnnotations, each key once (podAnnotations
                wins); checksum/config stays the chart's own, so no key is ever repeated. */}}
         {{- with omit (merge (dict) .Values.podAnnotations .Values.auth.podAnnotations) "checksum/config" }}
         {{- toYaml . | nindent 8 }}

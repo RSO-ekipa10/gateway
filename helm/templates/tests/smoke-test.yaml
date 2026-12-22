@@ -2,7 +2,7 @@
 #   1. oauth2-proxy answers its ping through its Service;
 #   2. it refuses a request without a token with 401;
 #   3. Traefik answers on its HTTP port: a redirect (301) when TLS is on, 403 for /v1/internal when it is off.
-# A failure rolls the release back.
+# When it fails, the version is taken back.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -13,6 +13,9 @@ metadata:
   annotations:
     helm.sh/hook: test
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    # Argo CD skips Helm's test hooks, so it gets its own: after every sync, and a failure fails the sync.
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false
@@ -32,6 +35,11 @@ spec:
           set -eu
           status() { wget -S -q -T 5 -O /dev/null "$@" 2>&1 | awk '/^ *HTTP\//{ if (code == "") code = $2 } END{print code}'; }
           AUTH="http://{{ include "gateway.authname" . }}:{{ .Values.auth.port }}"
+          # The network rules of a new Pod hold a moment after it starts: its first connection may be refused.
+          for attempt in 1 2 3 4 5; do
+            if wget -q -T 5 -O /dev/null "$AUTH{{ .Values.auth.probes.path }}"; then break; fi
+            sleep 2
+          done
           wget -q -T 5 -O /dev/null "$AUTH{{ .Values.auth.probes.path }}"
           [ "$(status "$AUTH/oauth2/auth")" = 401 ]
           [ "$(status --header 'Host: {{ .Values.hostname }}' 'http://{{ .Values.smokeTest.traefikAddress }}/v1/internal')" = {{ ternary "301" "403" .Values.tls.enabled }} ]

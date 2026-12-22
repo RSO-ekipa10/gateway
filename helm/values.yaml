@@ -29,8 +29,7 @@ tls:
     acme:
       # Staging by default (no rate limits, but browsers do not trust it); values-prod.yaml sets production.
       server: https://acme-staging-v02.api.letsencrypt.org/directory
-      # Contact address of the ACME account; empty means none (cert-manager allows that). Set at deploy from the
-      # organization secret ACME_EMAIL.
+      # Contact address of the ACME account; empty means none (cert-manager allows that).
       email: ""
       accountKeySecretName: gateway-acme-account
     ref:
@@ -220,9 +219,7 @@ auth:
     periodSeconds: 10
     failureThreshold: 3
 
-# Pod annotations from the organization's pipeline: checksum/app-env, a hash of the Secret gateway-env, so the
-# oauth2-proxy Pods (the only Pods that read it) restart when the secrets change. Rendered next to auth.podAnnotations;
-# leave empty here.
+# More annotations for the oauth2-proxy Pods, next to auth.podAnnotations: the key every chart has.
 podAnnotations: {}
 
 # Admits only Traefik to oauth2-proxy (and the smoke test Pod); needs a network policy engine in the cluster.
