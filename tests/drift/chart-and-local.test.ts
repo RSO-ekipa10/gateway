@@ -66,6 +66,14 @@ describe("middlewares", () => {
       expect(members.indexOf("gateway-headers"), name).toBeLessThan(members.findIndex((member) => /rl-|auth-|deny-/.test(member)));
     }
   });
+
+  it.each(variants.map(([name]) => name))("%s: every chain tells browsers to stay on HTTPS, before any check", (variant) => {
+    const specs = new Map<string, Doc>(docsOf(variant).filter((doc) => doc["kind"] === "Middleware").map((doc) => [doc["metadata"]["name"], doc["spec"]]));
+    expect(specs.get("gateway-hsts")).toEqual({ headers: { stsSeconds: 15552000 } });
+    const chains = [...specs].filter(([, spec]) => spec["chain"]);
+    expect(chains).toHaveLength(8);
+    for (const [name, spec] of chains) expect(spec["chain"]["middlewares"][1]["name"], name).toBe("gateway-hsts");
+  });
 });
 
 describe("RateLimit-Policy", () => {
