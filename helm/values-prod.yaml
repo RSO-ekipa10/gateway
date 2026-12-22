@@ -1,5 +1,5 @@
-# Prod overrides (the AKS cluster). The pipeline sets the public host from the organization variable PUBLIC_HOST and
-# the ACME contact address from the organization secret ACME_EMAIL; secrets come from the Secret gateway-env.
+# Prod overrides (the AKS cluster). The pipeline sets the public host from the organization variable PUBLIC_HOST;
+# secrets come from the Secret gateway-env.
 hostname: chance.example
 
 tls:
@@ -22,3 +22,7 @@ auth:
       memory: 32Mi
     limits:
       memory: 64Mi
+
+# Only Traefik asks oauth2-proxy whether a token is good.
+networkPolicy:
+  enabled: true
