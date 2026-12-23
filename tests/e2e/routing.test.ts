@@ -62,8 +62,32 @@ describe("which rule of a service wins", () => {
   });
 });
 
+describe("the lookup of a share link", () => {
+  const LOOKUP = "/v1/shared-markets/lookup";
+
+  it("is open only for POST on exactly its path", async () => {
+    expect((await send({ method: "POST", path: LOOKUP })).backend).toBe("markets");
+    for (const [method, path] of [["GET", LOOKUP], ["DELETE", LOOKUP], ["POST", `${LOOKUP}/more`], ["POST", "/v1/shared-markets"], ["POST", "/v1/shared-markets/other"]] as const) {
+      expect(API_SERVICES, `${method} ${path}`).not.toContain((await send({ method, path, token: everyRole() })).backend);
+    }
+  });
+
+  it("passes whatever token comes with it on to markets, which tells a visitor from a member", async () => {
+    for (const token of [tokenOf({ groups: ["/trader"] }), tokenOf({ expiresIn: -60 })]) {
+      const reply = await send({ method: "POST", path: LOOKUP, token });
+      expect(reply.backend).toBe("markets");
+      expect(reply.seen.headers["authorization"]).toBe(`Bearer ${token}`);
+    }
+  });
+
+  it("takes no share token in the path, where every log on the way would keep it", async () => {
+    const reply = await send({ method: "POST", path: `${LOOKUP}/3q2n7Vb0XwJkLr5TzYc8HdPf1SgUeMa9oNi4RtKvBxQ`, token: everyRole() });
+    expect([null, "web"]).toContain(reply.backend);
+  });
+});
+
 describe("paths that only look like a prefix of the table", () => {
-  it.each(["/v1/marketsx", "/v1/tradingx/orders", "/v1/tenantsx", "/v1/mex", "/v1/nothing-here", "/checkoutx", "/realms/chancex/a", "/resourcesx"])(
+  it.each(["/v1/marketsx", "/v1/shared-marketsx", "/v1/share-joinsx", "/v1/tradingx/orders", "/v1/tenantsx", "/v1/mex", "/v1/nothing-here", "/checkoutx", "/realms/chancex/a", "/resourcesx"])(
     "%s reaches no API service",
     async (path) => {
       const reply = await send({ path, token: everyRole() });

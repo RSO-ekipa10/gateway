@@ -21,9 +21,9 @@ const POLICY: Record<RouteClass, string> = {
   "tenant-create": '"tenant-create";q=5;w=10',
 };
 
-const flood = (method: string, path: string): Promise<Reply[]> => {
+const flood = (method: string, path: string, length = FLOOD): Promise<Reply[]> => {
   const token = tokenOf({ groups: ["/trader"] });
-  return Promise.all(Array.from({ length: FLOOD }, () => send({ method, path, token, unpaced: true })));
+  return Promise.all(Array.from({ length }, () => send({ method, path, token, unpaced: true })));
 };
 
 beforeEach(async () => {
@@ -43,6 +43,14 @@ describe("rate limits", () => {
       expect(reply.headers["cache-control"]).toBe("private, no-store");
       expect(reply.headers["ratelimit-policy"]).toBe(POLICY.trading);
     }
+  });
+
+  it("cut a flood of guessed share links short, though the lookup is public", async () => {
+    // Twice the usual flood: the burst is 60 here, and 20 a second refill.
+    const replies = await flood("POST", "/v1/shared-markets/lookup", 2 * FLOOD);
+    const limited = replies.filter((reply) => reply.status === 429);
+    expect(limited.length).toBeGreaterThanOrEqual(40);
+    expect(limited.every((reply) => reply.backend === null)).toBe(true);
   });
 
   it("are announced in RateLimit-Policy on every route class, the 401 included, and not on a blocked path", async () => {
