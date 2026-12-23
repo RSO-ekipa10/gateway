@@ -76,6 +76,11 @@ routes:
   markets:
     backend: markets
     rules:
+      # What a share link shows, to visitors who have not signed in too. The link's token is in the body and markets
+      # decides. A bearer token passes unchecked: markets verifies it, as it does on every route.
+      - class: public
+        matches:
+          - { path: /v1/shared-markets/lookup, type: Exact, method: POST }
       - class: user
         matches:
           - { path: /v1/markets }
@@ -108,13 +113,14 @@ routes:
           - { path: /v1/tenants/, type: Exact, method: POST }
       # One tenant's invites, members and roles (/v1/tenants/{id}/...; tenants checks tenant-admin, and platform-admin
       # for suspending and reactivating), the caller's own
-      # memberships (/v1/me...) and accepting an invite: a valid token without any organization is enough, since
-      # these are how a user joins one.
+      # memberships (/v1/me...), accepting an invite and joining by a share link: a valid token without any
+      # organization is enough, since these are how a user joins one.
       - class: user
         matches:
           - { path: /v1/tenants }
           - { path: /v1/me }
           - { path: /v1/invites }
+          - { path: /v1/share-joins }
   payments:
     backend: payments
     rules:

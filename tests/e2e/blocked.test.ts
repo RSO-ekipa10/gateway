@@ -12,7 +12,7 @@ const callers: [string, () => string | undefined][] = [
 const everyRole = () => tokenOf({ roles: ["platform-admin"], groups: ["/tenant-admin", "/trader"] });
 
 describe("/v1/internal is never routed", () => {
-  const paths = ["/v1/internal", "/v1/internal/", "/v1/internal/events", "/v1/internal/events?since=0"];
+  const paths = ["/v1/internal", "/v1/internal/", "/v1/internal/events", "/v1/internal/events?since=0", "/v1/internal/share-links/admission"];
   for (const [who, token] of callers) {
     for (const method of ["GET", "POST", "DELETE"]) {
       it.each(paths)(`${who}, ${method} %s: 403 from the gateway, with the no-store header`, async (path) => {
