@@ -20,7 +20,7 @@ Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working def
 | oauth2-proxy | Target of the ForwardAuth middlewares: validates the bearer JWT and the role | [`helm/templates/oauth2-proxy.yaml`](helm/templates/oauth2-proxy.yaml) |
 | TLS objects | cert-manager Issuer (Let's Encrypt HTTP-01 through the Gateway, or self-signed) and Certificate | [`helm/templates/certificate.yaml`](helm/templates/certificate.yaml) |
 | ReferenceGrant | Lets the routes in `gateway` name Services of the services' namespace, each by name | [`helm/templates/referencegrant.yaml`](helm/templates/referencegrant.yaml) |
-| NetworkPolicy | Off by default: admits only Traefik to oauth2-proxy | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
+| NetworkPolicy | On in the prod values: admits only Traefik to oauth2-proxy | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
 | PodDisruptionBudgets | `minAvailable: 1` for oauth2-proxy when it runs more than one replica (prod), and for Traefik | [`helm/templates/pdb.yaml`](helm/templates/pdb.yaml); `podDisruptionBudget` in [`helm/traefik-values.yaml`](helm/traefik-values.yaml) |
 | Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
 
@@ -95,7 +95,8 @@ internal port 8081 and every service's health endpoints. A path that matches not
 
 Building blocks: `strip-identity` (deletes the request headers that name a caller, `X-Auth-Request-` and
 `X-Forwarded-` followed by `User`, `Email`, `Groups`, `Preferred-Username` or `Access-Token`; a headers Middleware
-deletes a request header it sets to an empty value), `headers` (`Cache-Control: private, no-store`, so no browser or
+deletes a request header it sets to an empty value), `hsts` (`Strict-Transport-Security` for half a year, sent over
+HTTPS only: after its first visit a browser never tries plain HTTP again), `headers` (`Cache-Control: private, no-store`, so no browser or
 shared cache keeps an API answer), `rl-api`, `rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per
 client address, one per entry of `rateLimit`; trading's is the stricter one, requirement 23; creating tenants is 5 an
 hour in prod and refills every 10 s in the default values, so the local stack's tests can see it), `policy-api`,
@@ -112,13 +113,13 @@ one policy only: a headers Middleware further out would overwrite the header of 
 
 | Class | Chain |
 |---|---|
-| `public` | strip-identity, headers, policy-public, rl-public |
-| `static`, `web` | strip-identity, policy-public, rl-public |
-| `user` | strip-identity, headers, policy-api, rl-api, auth-user |
-| `trading` | strip-identity, headers, policy-trading, rl-trading, auth-user |
-| `platform-admin` | strip-identity, headers, policy-api, rl-api, auth-platform-admin |
-| `tenant-create` | strip-identity, headers, policy-tenant-create, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count) |
-| `deny` | strip-identity, headers, deny-all |
+| `public` | strip-identity, hsts, headers, policy-public, rl-public |
+| `static`, `web` | strip-identity, hsts, policy-public, rl-public |
+| `user` | strip-identity, hsts, headers, policy-api, rl-api, auth-user |
+| `trading` | strip-identity, hsts, headers, policy-trading, rl-trading, auth-user |
+| `platform-admin` | strip-identity, hsts, headers, policy-api, rl-api, auth-platform-admin |
+| `tenant-create` | strip-identity, hsts, headers, policy-tenant-create, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count) |
+| `deny` | strip-identity, hsts, headers, deny-all |
 
 A rule attaches its chain as one `ExtensionRef` filter (`group: traefik.io`, `kind: Middleware`), which Traefik reads
 through its Kubernetes CRD provider. `traefik-values.yaml` keeps that provider to the namespace `gateway`
@@ -156,7 +157,7 @@ another issuer or audience, expired or malformed (401).
 
 An invalid token and a key set that cannot be fetched end the same way: oauth2-proxy logs the error, the request stays
 without a session and `/oauth2/auth` answers 401. So a status code cannot tell a bad token from an unreachable
-identity provider; see "Not done yet" for the NetworkPolicy that can cause the second.
+identity provider. The NetworkPolicy of identity, which could cause the second, admits oauth2-proxy.
 
 ## TLS
 
@@ -168,8 +169,8 @@ over the redirect. Issuers (`tls.issuer.type`): `acme` (Let's Encrypt; staging b
 `values-prod.yaml`), `selfSigned` (`values-dev.yaml`), `existing` (an Issuer or ClusterIssuer that already exists).
 `tls.enabled: false` removes the HTTPS listener, the redirect and the certificate objects.
 
-The values name `chance.example`; the pipeline sets `hostname` at deploy from the organization variable `PUBLIC_HOST`
-and the ACME contact address from the organization secret `ACME_EMAIL` ("Deploy"). The host name must also resolve to
+The values name `chance.example`; the pipeline sets `hostname` from the organization variable `PUBLIC_HOST` ("Deploy").
+The host name must also resolve to
 the public IP of the Traefik Service before the first certificate can be issued.
 
 ## Versions
@@ -202,30 +203,26 @@ for the services; a Pod that is OOMKilled gets a higher memory limit.
 
 ## Deploy
 
-The organization's shared pipeline deploys the gateway like a service (`.github/workflows/ci-cd.yml`, "Pipeline"), on
-a push to `main` and on a manual run, once `deploy: false` is removed. Namespaces: Traefik and this chart in `gateway`,
-cert-manager in `cert-manager`, the services in `prod`. Before anything changes, the deploy stops when the release
-`gateway`, `cert-manager` or `traefik` is stuck from an interrupted deploy, and prints the fix. Then, each step only
-after the one before succeeded:
+A push to `main` releases the commit: the pipeline writes it into the repository
+[`deployments`](https://github.com/RSO-ekipa10/deployments), from where Argo CD installs everything the gateway needs:
 
-| # | What | How (shared workflow, deploy job) |
-|---|---|---|
-| 1 | Gateway API CRDs v1.6.3 (cluster-wide), before cert-manager and Traefik start | `prerequisite-manifests`: the file is downloaded, its sha256 checked against the pin, applied server-side (field manager `ci-cd`); the job waits until the CRDs are Established |
-| 2 | cert-manager v1.21.3 with its CRDs | `prerequisite-charts`, first line: the archive checked against its sha256, `helm upgrade --install` into `cert-manager` (created when missing) with `helm/cert-manager-values.yaml`, `--rollback-on-failure --wait` |
-| 3 | Traefik, chart 42.3.1, with its CRDs and the GatewayClass | second line: the same for the release `traefik` in `gateway`; the CRDs of its `crds/` folder are applied server-side first (Helm installs them once and never upgrades them) and the release runs with `--skip-crds`; with `helm/traefik-values.yaml` |
-| 4 | The Secret `gateway-env` from the organization secret `GATEWAY_ENV` | secret `app-env`, values masked in the log |
-| 5 | This chart, release `gateway` in `gateway` | `values-prod.yaml`, then `hostname` from `PUBLIC_HOST` (input `host-values`), `tls.issuer.acme.email` from the organization secret `ACME_EMAIL` (secret `secret-values`: masked in the log and passed to Helm as a file; an empty value stops the deploy) and `podAnnotations.checksum/app-env` from the pipeline; `--rollback-on-failure --wait` |
-| 6 | Smoke test | `helm test gateway`; when it fails, the release `gateway` is rolled back (cert-manager, Traefik and the CRDs stay as installed) |
+| What | How |
+|---|---|
+| Gateway API CRDs v1.6.3 (cluster-wide) | from the project's own repository at the commit of the tag; never deleted from there, since every route would go with them |
+| cert-manager v1.21.3 with its CRDs, in `cert-manager` | the official chart with `helm/cert-manager-values.yaml` of the released commit |
+| Traefik, chart 42.3.1, with its CRDs and the GatewayClass, in `gateway` | the official chart with `helm/traefik-values.yaml` of the released commit; `deployments` adds the annotation that gives the public address its name |
+| This chart, release `gateway` in `gateway` | `values-prod.yaml`, then `hostname` from the organization variable `PUBLIC_HOST` (input `host-values`) |
+| The smoke test | after every sync; when it fails, the version is taken back (the third-party parts stay) |
 
-The pull request's `pipeline / test` downloads the same files, checks the same digests and validates them, so a wrong
-pin fails before the merge. Once by hand, before the first deploy:
+They start together. Until the CRDs are there the first tries of Traefik and of this chart fail, and Argo CD repeats
+them. The versions stand in two places, here for the checks (`prerequisite-manifests` and `prerequisite-charts` in
+`ci-cd.yml`: downloaded, compared with their sha256 and validated on every pull request) and in `apps/values.yaml` of
+`deployments` for the cluster: change both.
 
-- the namespace `gateway`, as for `prod` (the deploy only checks that it exists);
-- the organization variable `PUBLIC_HOST` (a host name only, no scheme or path), the organization secret `ACME_EMAIL`
-  (the contact address of the Let's Encrypt account; a secret, so it shows neither in this public repository nor in
-  its run logs) and the organization secret `GATEWAY_ENV` ("Not done yet"), all visible to this repository;
-- after the first deploy, the DNS name `PUBLIC_HOST` pointed at the external IP of the Service `traefik` in `gateway`.
-  The Certificate becomes Ready once that name resolves and the `http` listener answers on port 80 from the internet.
+Once by hand, before the first deploy: the organization variable `PUBLIC_HOST` (a host name only, no scheme or path) and
+the organization secret `GATEWAY_ENV` with the two secrets of oauth2-proxy, which `deployments` turns into the Secret
+`gateway-env`. The account at Let's Encrypt has no contact address: it is optional, and the released version is public.
+The Certificate becomes Ready once the name resolves and the `http` listener answers on port 80 from the internet.
 
 The release name has to be `gateway` and the namespace `gateway`: `traefik-values.yaml` lets Traefik serve only that
 Gateway, and the smoke test and `smokeTest.traefikAddress` name the Service `traefik` in `gateway`.
@@ -326,17 +323,17 @@ groups) but are not issued by Keycloak.
 ## Pipeline
 
 `.github/workflows/ci-cd.yml` runs on every pull request, every push to `main` and on a manual run. Its job
-`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false`, `namespace: gateway`, the host and
-ACME values and the three prerequisites; its job `chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml)
-for what the shared workflow does not check. On a push to `main`, `pipeline` (and later its deploy) starts only after
+`pipeline` calls the organization's `service-ci-cd.yml` with `build-image: false`, `namespace: gateway`, the host
+value and the three prerequisites; its job `chart-rules` calls [`chart-ci.yml`](.github/workflows/chart-ci.yml)
+for what the shared workflow does not check. On a push to `main`, `pipeline` with its release starts only after
 `chart-rules` passed.
 
 | Check | Steps |
 |---|---|
-| `pipeline / test` | workflow lint, Helm 4, the host and ACME values (with the stand-in host `public-host.invalid` when the organization variable is not visible, and without the address, after a warning, when the organization secret `ACME_EMAIL` is not, as in a pull request from a fork or Dependabot), the Gateway API CRDs, cert-manager and Traefik downloaded, checked against their sha256 pins and validated with kubeconform (the CRDs themselves only parsed: kubeconform has no schema for `CustomResourceDefinition`), `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the `helm test` hook |
+| `pipeline / test` | workflow lint, Helm 4, the host value (with the stand-in host `public-host.invalid` when the organization variable is not visible, as in a pull request from a fork or Dependabot), the Gateway API CRDs, cert-manager and Traefik downloaded, checked against their sha256 pins and validated with kubeconform (the CRDs themselves only parsed: kubeconform has no schema for `CustomResourceDefinition`), `helm lint` and kubeconform of this chart with the dev and prod values, no local address in the prod values, the smoke test with both hooks |
 | `chart-rules / test` | workflow lint, `npm ci`, ESLint, `tsc`, `helm lint --strict` with the default, dev and prod values, the Traefik version the same as in `ci-cd.yml`, kubeconform with the Gateway API, Traefik and cert-manager schemas on this chart (dev, prod) and on the Traefik chart with `traefik-values.yaml`, the `helm test` hook, the drift tests |
 | `chart-rules / e2e` | `npm ci`, the tests against the Docker stack, the removal of leftover containers, the reports and logs kept for 7 days |
-| `pipeline / deploy` | once `deploy: false` is gone, on a push to `main` and on a manual run: "Deploy" |
+| `pipeline / release` | on a push to `main` and on a manual run: "Deploy" |
 
 `chart-ci.yml` follows the shared workflow's style: every action pinned to a full commit SHA (the same SHAs), only
 `contents: read`, Helm 4, the same actionlint and kubeconform images by digest, `bash` as the shell. Its tool versions
@@ -344,25 +341,16 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` (an
 
 ## Not done yet
 
-- **First deploy.** Nothing has run in a cluster yet: `deploy: false` in `ci-cd.yml` keeps the deploy job off until
-  the one-time steps of "Deploy" are done.
-- **Public host and certificate.** Until the organization variable `PUBLIC_HOST` and the organization secret
-  `ACME_EMAIL` are set and visible to this repository, pull requests check with the stand-in host and without the
-  contact address, and a deploy would stop. The certificate also needs the DNS name pointed at the Traefik Service.
+- **First deploy.** Nothing has run on Azure yet, only in a local cluster.
+- **Public host and certificate.** Until the organization variable `PUBLIC_HOST` is set and visible to this repository,
+  pull requests check with the stand-in host, and a release stops. The certificate also needs that name to lead to the
+  Traefik Service.
 - **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
   `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
-- **Web UI.** `/` goes to a Service `web` (port 8080) that does not exist yet; the route answers 500 until the UI is
-  built and its Service has that name (`backends.web` in `helm/values.yaml`).
-- **Organization secret.** `GATEWAY_ENV` is not created; the pipeline turns it into the Secret `gateway-env`, which
-  holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and `OAUTH2_PROXY_COOKIE_SECRET=...`), and a
-  hash of it into the Pod annotation `checksum/app-env` (value `podAnnotations`), so oauth2-proxy restarts when the
-  secrets change. Each value becomes its file as written, without a trailing newline; the cookie secret must be 16, 24
+- **Organization secret.** `GATEWAY_ENV` is not created; `deployments` turns it into the Secret `gateway-env`, which
+  holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and `OAUTH2_PROXY_COOKIE_SECRET=...`), and
+  restarts oauth2-proxy when they change. Each value becomes its file as written, without a trailing newline; the cookie secret must be 16, 24
   or 32 bytes, or oauth2-proxy does not start.
-- **Identity's NetworkPolicy.** oauth2-proxy fetches the signing keys from the identity Service in `prod`
-  (`OAUTH2_PROXY_OIDC_JWKS_URL`). The identity chart's NetworkPolicy (off by default) admits the Traefik Pods of the
-  namespace `gateway` and the Pods of its own namespace, but not oauth2-proxy yet. The `helm test` cannot show a
-  blocked key fetch: a request without a token is refused with 401 without any key, and so is a token whose keys
-  cannot be fetched.
 - **What only a cluster can prove** ("Local proof"): Traefik's own translation of the Gateway API objects,
   cert-manager, the redirect, the NetworkPolicy, the probes and `helm test`. They are the first things to check after
   the first install.

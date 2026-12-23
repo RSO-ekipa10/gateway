@@ -4,7 +4,8 @@ RateLimit-Policy header per entry of .Values.rateLimit, the token checks, the de
 class. A route rule attaches exactly one chain as an ExtensionRef filter. A chain runs its entries in order.
 strip-identity comes first on every chain: it deletes the request headers that name a caller (a headers Middleware
 deletes a request header it sets to ""), so a client cannot hand a service an identity its token does not give it.
-The response headers come next, so the 401, 403 and 429 answers of the later entries carry them too. The same goes
+The response headers come next (hsts tells browsers to use HTTPS only, for half a year; Traefik sends it over HTTPS
+alone), so the 401, 403 and 429 answers of the later entries carry them too. The same goes
 for the policy, which names the class's own limit: only one, since an outer headers Middleware overwrites the
 header an inner one set.
 */ -}}
@@ -19,6 +20,7 @@ header an inner one set.
 {{- end }}
 {{- $blocks := dict
   "strip-identity" (dict "headers" (dict "customRequestHeaders" $identity))
+  "hsts" (dict "headers" (dict "stsSeconds" 15552000))
   "headers" (dict "headers" (dict "customResponseHeaders" (dict "Cache-Control" "private, no-store")))
   "auth-user" (dict "forwardAuth" (merge (dict "address" $auth) $forward))
   "auth-platform-admin" (dict "forwardAuth" (merge (dict "address" (printf "%s?allowed_groups=%s" $auth .Values.auth.roles.platformAdmin)) $forward))
@@ -31,14 +33,14 @@ header an inner one set.
 {{- $_ := set $blocks (printf "policy-%s" $name) (dict "headers" (dict "customResponseHeaders" (dict "RateLimit-Policy" $policy))) }}
 {{- end }}
 {{- $chains := dict
-  "public" (list "strip-identity" "headers" "policy-public" "rl-public")
-  "static" (list "strip-identity" "policy-public" "rl-public")
-  "web" (list "strip-identity" "policy-public" "rl-public")
-  "user" (list "strip-identity" "headers" "policy-api" "rl-api" "auth-user")
-  "trading" (list "strip-identity" "headers" "policy-trading" "rl-trading" "auth-user")
-  "platform-admin" (list "strip-identity" "headers" "policy-api" "rl-api" "auth-platform-admin")
-  "tenant-create" (list "strip-identity" "headers" "policy-tenant-create" "rl-api" "auth-user" "rl-tenant-create")
-  "deny" (list "strip-identity" "headers" "deny-all")
+  "public" (list "strip-identity" "hsts" "headers" "policy-public" "rl-public")
+  "static" (list "strip-identity" "hsts" "policy-public" "rl-public")
+  "web" (list "strip-identity" "hsts" "policy-public" "rl-public")
+  "user" (list "strip-identity" "hsts" "headers" "policy-api" "rl-api" "auth-user")
+  "trading" (list "strip-identity" "hsts" "headers" "policy-trading" "rl-trading" "auth-user")
+  "platform-admin" (list "strip-identity" "hsts" "headers" "policy-api" "rl-api" "auth-platform-admin")
+  "tenant-create" (list "strip-identity" "hsts" "headers" "policy-tenant-create" "rl-api" "auth-user" "rl-tenant-create")
+  "deny" (list "strip-identity" "hsts" "headers" "deny-all")
 -}}
 {{- range $name, $spec := $blocks }}
 ---
