@@ -9,6 +9,13 @@
 # tests/drift/chart-and-local.test.ts renders the chart and fails when this file says anything else.
 http:
   routers:
+    # markets: opening a share link needs no token (the link's own is in the body); everything else needs one.
+    markets-public-lookup:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && Path("/v1/shared-markets/lookup") && Method("POST")'
+      priority: 101016
+      middlewares: [gateway-public]
+      service: markets
     markets-user:
       entryPoints: [web]
       rule: 'Host("chance.example") && (Path("/v1/markets") || PathPrefix("/v1/markets/"))'
@@ -31,7 +38,7 @@ http:
       service: market-data
 
     # tenants: listing tenants (the exact path, with or without the slash) is for platform-admin; creating one needs any
-    # valid token under the rate limit tenant-create; below it, the caller's memberships and the invites need any valid
+    # valid token under the rate limit tenant-create; below it, the caller's memberships, the invites and the share joins need any valid
     # token, and tenants checks tenant-admin (and platform-admin for suspending) itself.
     tenants-platform-admin-list:
       entryPoints: [web]
@@ -73,6 +80,12 @@ http:
       entryPoints: [web]
       rule: 'Host("chance.example") && (Path("/v1/invites") || PathPrefix("/v1/invites/"))'
       priority: 11115
+      middlewares: [gateway-user]
+      service: tenants
+    tenants-user-share-joins:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/share-joins") || PathPrefix("/v1/share-joins/"))'
+      priority: 11515
       middlewares: [gateway-user]
       service: tenants
 

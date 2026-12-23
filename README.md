@@ -73,8 +73,9 @@ one wins (an exact path, then the longer prefix, then a match with a method).
 | `/v1/tenants`, `/v1/tenants/` (exact) | GET | tenants | `platform-admin` | list tenants: the role `platform-admin` |
 | `/v1/tenants`, `/v1/tenants/` (exact) | POST | tenants | `tenant-create` | create a tenant: any valid token (tenants checks the verified address and its own limits), under the rate limit `rl-tenant-create` |
 | `/v1/tenants/...` | any | tenants | `user` | one tenant's invites, members and roles, and suspending or reactivating it: any valid token (tenants checks `tenant-admin` or `platform-admin`) |
-| `/v1/me...`, `/v1/invites/...` | any | tenants | `user` | any valid token, also without an organization (accepting an invite is how a user gets one) |
+| `/v1/me...`, `/v1/invites/...`, `/v1/share-joins` | any | tenants | `user` | any valid token, also without an organization (accepting an invite or joining by a share link is how a user gets one) |
 | `/v1/markets/...` | any | markets | `user` | any valid token (markets checks `trader` and `tenant-admin`) |
+| `/v1/shared-markets/lookup` (exact) | `POST` | markets | `public` | what a share link shows: no token needed, the link's own is in the body; a bearer token passes unchecked and markets verifies it |
 | `/v1/trading/...` | any | trading | `trading` | any valid token, under the stricter rate limit |
 | `/v1/market-data/...` | any | market-data | `user` | any valid token |
 | `/v1/deposits/...`, `/v1/withdrawals/...` | any | payments | `user` | any valid token |
