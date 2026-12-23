@@ -95,8 +95,8 @@ internal port 8081 and every service's health endpoints. A path that matches not
 ## Middlewares
 
 Building blocks: `strip-identity` (deletes the request headers that name a caller, `X-Auth-Request-` and
-`X-Forwarded-` followed by `User`, `Email`, `Groups`, `Preferred-Username` or `Access-Token`; a headers Middleware
-deletes a request header it sets to an empty value), `hsts` (`Strict-Transport-Security` for half a year, sent over
+`X-Forwarded-` followed by `User`, `Email`, `Groups`, `Preferred-Username` or `Access-Token`, and the trace context,
+`traceparent`, `tracestate` and `baggage`; a headers Middleware deletes a request header it sets to an empty value), `hsts` (`Strict-Transport-Security` for half a year, sent over
 HTTPS only: after its first visit a browser never tries plain HTTP again), `headers` (`Cache-Control: private, no-store`, so no browser or
 shared cache keeps an API answer), `rl-api`, `rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per
 client address, one per entry of `rateLimit`; trading's is the stricter one, requirement 23; creating tenants is 5 an
@@ -108,7 +108,8 @@ no field there), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-pr
 so it answers 403 to everyone).
 
 Each class is one chain, in this order: `strip-identity` first on every chain, so no service ever gets an identity
-header from a client (the gateway sets none itself); then the response headers where the chain has them and the
+header from a client (the gateway sets none itself), nor a trace to go on with: a stranger could choose its id, or with
+its sampled flag that the services record nothing; then the response headers where the chain has them and the
 policy of the class's own limit, so the 401, 403 and 429 answers of the later entries carry them too. A chain names
 one policy only: a headers Middleware further out would overwrite the header of one further in.
 
@@ -300,7 +301,7 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 | `tests/e2e/routing.test.ts` | Every prefix of the routing table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; the lookup of a share link is open for `POST` on its exact path only; paths that only look like a prefix reach no service; another host name matches nothing; a backend that holds its response headers back for more than 30 s gets the gateway's 504 |
 | `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
 | `tests/e2e/blocked.test.ts` | `/v1/internal` (the admission of share links too), `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
-| `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision |
+| `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision; neither does a trace context |
 | `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header and the policy, the same flood on another API route does not, a flood of guessed share links is cut short as well, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again; every route class answers the `RateLimit-Policy` of its limit, the 401 too, and a blocked path none |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
 

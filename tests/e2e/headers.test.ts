@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { send, tokenOf } from "../support/http.js";
-import { IDENTITY_HEADERS, protectedCases, routeCases, tokenSpecFor } from "../support/table.js";
+import { IDENTITY_HEADERS, TRACE_HEADERS, protectedCases, routeCases, tokenSpecFor } from "../support/table.js";
 
 const NO_STORE = "private, no-store";
 // The login pages' static files and the web UI carry no tenant data, so they may be cached.
@@ -41,16 +41,22 @@ describe("X-Correlation-Id", () => {
   });
 });
 
-describe("identity headers a client sends never reach a service", () => {
+describe("identity headers and a trace context that a client sends never reach a service", () => {
   // The services take the caller from the token. A header like X-Auth-Request-User is what a service behind an
-  // authenticating proxy might trust, so none may come in from outside, whatever the route class.
-  const claimed = Object.fromEntries(IDENTITY_HEADERS.map((name) => [name.toLowerCase(), "platform-admin@chance.example"]));
+  // authenticating proxy might trust, so none may come in from outside, whatever the route class. A trace they are given
+  // they would go on with; this one says that nothing of it is to be recorded.
+  const claimed = {
+    ...Object.fromEntries(IDENTITY_HEADERS.map((name) => [name.toLowerCase(), "platform-admin@chance.example"])),
+    traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00",
+    tracestate: "stranger=1",
+    baggage: "stranger=1",
+  };
 
   it.each(routeCases)("$cls: $method $path", async (c) => {
     const reply = await send({ method: c.method, path: c.path, token: tokenFor(c.cls), headers: claimed });
     expect(reply.status).toBe(200);
     expect(reply.backend).toBe(c.backend);
-    expect(IDENTITY_HEADERS.map((name) => name.toLowerCase()).filter((name) => name in reply.seen.headers)).toEqual([]);
+    expect([...IDENTITY_HEADERS, ...TRACE_HEADERS].map((name) => name.toLowerCase()).filter((name) => name in reply.seen.headers)).toEqual([]);
     // Not an empty check: the request's own forwarding headers still arrive.
     expect(reply.seen.headers["x-forwarded-for"]).toBeDefined();
   });

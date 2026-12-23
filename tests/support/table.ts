@@ -34,6 +34,12 @@ export const IDENTITY_HEADERS = [
   "X-Forwarded-Access-Token",
 ];
 
+/**
+ * The W3C headers a trace travels in. strip-identity deletes them too: a service goes on with the trace it is given, so
+ * a client could choose its id, or that nothing is recorded.
+ */
+export const TRACE_HEADERS = ["Traceparent", "Tracestate", "Baggage"];
+
 const MARKET = "/v1/markets/8a3e5d10-4b6c-4f2e-9a71-0c5d3b2e1f48";
 
 /**
