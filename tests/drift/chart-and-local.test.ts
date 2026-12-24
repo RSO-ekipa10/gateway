@@ -4,7 +4,7 @@ import { parseAllDocuments } from "yaml";
 
 import { ROOT, chartRouters, hostless, localMiddlewares, localRouters, readYaml, render } from "../support/chart.js";
 import type { Doc } from "../support/chart.js";
-import { IDENTITY_HEADERS } from "../support/table.js";
+import { IDENTITY_HEADERS, TRACE_HEADERS } from "../support/table.js";
 
 // The local stack (local/) shows that the routes and checks work; these tests show that what it runs is the chart and
 // not a copy that drifted away. Helm renders the chart, local/ is read from its files, nothing is generated.
@@ -114,12 +114,12 @@ describe("RateLimit-Policy", () => {
   });
 });
 
-describe("identity headers a client sends", () => {
+describe("identity headers and the trace context a client sends", () => {
   it.each(variants.map(([name]) => name))("%s: strip-identity deletes exactly them, first on every chain", (variant) => {
     const middlewares = docsOf(variant).filter((doc) => doc["kind"] === "Middleware");
     const strip = middlewares.find((doc) => doc["metadata"]["name"] === "gateway-strip-identity");
     // A Traefik headers Middleware deletes a request header that it sets to "".
-    expect(strip?.["spec"]["headers"]["customRequestHeaders"]).toEqual(Object.fromEntries(IDENTITY_HEADERS.map((name) => [name, ""])));
+    expect(strip?.["spec"]["headers"]["customRequestHeaders"]).toEqual(Object.fromEntries([...IDENTITY_HEADERS, ...TRACE_HEADERS].map((name) => [name, ""])));
     const chains = middlewares.filter((doc) => doc["spec"]["chain"]);
     expect(chains.map((doc) => doc["metadata"]["name"]).sort()).toEqual(
       ["deny", "platform-admin", "public", "static", "tenant-create", "trading", "user", "web"].map((cls) => `gateway-${cls}`),
@@ -236,7 +236,20 @@ describe("Traefik and the backends", () => {
 
   it("run the Traefik of the chart values, tag and digest", () => {
     const { tag, digest } = readYaml("helm/traefik-values.yaml")["image"];
-    expect(readYaml("local/compose.yaml")["services"]["traefik"]["image"]).toBe(`traefik:${tag}@${digest}`);
+    const { traefik, "traefik-traced": traced } = readYaml("local/compose.yaml")["services"];
+    expect([traefik["image"], traced["image"]]).toEqual(Array(2).fill(`traefik:${tag}@${digest}`));
+  });
+
+  it("send no traces until otlp.enabled is true, and set nothing else, since any other option would start them", () => {
+    expect(readYaml("helm/traefik-values.yaml")["tracing"]).toEqual({ otlp: { enabled: false, http: { enabled: true, endpoint: "http://tempo.monitoring:4318" } } });
+    expect(readYaml("local/traefik/traefik.yaml")["tracing"]).toBeUndefined();
+  });
+
+  it("limit what a trace holds by the same environment variables", () => {
+    const env = readYaml("helm/traefik-values.yaml")["env"] as { name: string; value: string }[];
+    const { OTEL_BSP_SCHEDULE_DELAY: _sooner, ...local } = readYaml("local/compose.yaml")["services"]["traefik-traced"]["environment"] as Record<string, string>;
+    expect(local).toEqual(Object.fromEntries(env.map(({ name, value }) => [name, value])));
+    expect(local).toMatchObject({ OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT: "7", OTEL_PROPAGATORS: "tracecontext" });
   });
 
   it("have one echo container per backend Service, with its name and port", () => {

@@ -112,6 +112,29 @@ metrics:
   prometheus:
     entryPoint: metrics
 
+# Traces, off until otlp.enabled is true: a span for each request, one for its token check and one for the call to the
+# service, sent with OTLP over HTTP to the store that the services' tracing.endpoint names (README "Traces", also for what
+# to weigh before switching them on). Nothing else belongs under "tracing": Traefik starts tracing as soon as any of its
+# options is set, a service name alone too, and then sends to localhost.
+tracing:
+  otlp:
+    enabled: false
+    http:
+      enabled: true
+      endpoint: http://tempo.monitoring:4318
+
+# What Traefik has no option for is left to the OpenTelemetry SDK in it; without traces these do nothing.
+env:
+  - name: OTEL_SERVICE_NAME
+    value: gateway
+  # traceparent and tracestate only; the default takes over a client's baggage as well.
+  - name: OTEL_PROPAGATORS
+    value: tracecontext
+  # Traefik puts the path, the client's address and its user agent into every span and cannot be told not to. A path holds
+  # what opens a payment page or an organization, so every value ends after 7 characters, the longest method's length.
+  - name: OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT
+    value: "7"
+
 # Timeouts of the default servers transport, which every backend of the Gateway API routes uses; the chart has no key
 # for the static serversTransport, so they are arguments. 5 s to connect. 30 s for the response headers: longer than
 # any service's own budget for its calls (about 3 s per attempt, a few attempts), so the service answers its own 503

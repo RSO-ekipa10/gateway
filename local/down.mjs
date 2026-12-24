@@ -11,6 +11,7 @@ const env = {
   ...process.env,
   GATEWAY_E2E_IDP_DIR: join(here, "..", ".run", "idp"),
   GATEWAY_E2E_SECRETS_DIR: join(here, "..", ".run", "secrets"),
+  GATEWAY_E2E_TRAEFIK_DIR: join(here, "..", ".run", "traefik"),
 };
 
 const down = spawnSync("docker", ["compose", "-p", "gateway-e2e", "-f", join(here, "compose.yaml"), "down", "-v", "--remove-orphans"], {

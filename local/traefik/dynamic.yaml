@@ -174,10 +174,13 @@ http:
 
   middlewares:
     # The building blocks of helm/templates/middlewares.yaml.
-    # Request headers that name a caller: setting one to "" deletes it, before anything else runs.
+    # Request headers that name a caller, and the trace context: setting one to "" deletes it, before anything else runs.
     gateway-strip-identity:
       headers:
         customRequestHeaders:
+          Traceparent: ""
+          Tracestate: ""
+          Baggage: ""
           X-Auth-Request-User: ""
           X-Auth-Request-Email: ""
           X-Auth-Request-Groups: ""

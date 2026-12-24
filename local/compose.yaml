@@ -42,6 +42,40 @@ services:
       - identity
       - web
 
+  # The same Traefik with the chart's traces switched on. It takes no flags beside a configuration file, so
+  # tests/support/stack.ts writes one: traefik.yaml and the "tracing" of helm/traefik-values.yaml.
+  traefik-traced:
+    image: traefik:v3.7.17@sha256:f4bb143d1135a579b630ed491e17ec50f6f7c9c6a30585ff3d385471d2a86f5a
+    container_name: gw-e2e-traefik-traced
+    command: ["--configFile=/etc/traefik/run/traefik.yaml"]
+    environment:
+      OTEL_SERVICE_NAME: "gateway"
+      OTEL_PROPAGATORS: "tracecontext"
+      OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT: "7"
+      # Here only: the spans leave at once, not after 5 s.
+      OTEL_BSP_SCHEDULE_DELAY: "200"
+    ports: ["127.0.0.1::8000"]
+    volumes:
+      - "${GATEWAY_E2E_TRAEFIK_DIR:?set by tests/support/stack.ts}:/etc/traefik/run:ro"
+      - ./traefik/dynamic.yaml:/etc/traefik/dynamic.yaml:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [traefik, tempo]
+
+  # Takes the spans and gives them back through its API, from memory.
+  tempo:
+    image: grafana/tempo:2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+    container_name: gw-e2e-tempo
+    command: ["-config.file=/etc/tempo.yaml"]
+    ports: ["127.0.0.1::3200"]
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   # The ForwardAuth target, with the settings of the chart's ConfigMap (helm/templates/_helpers.tpl, "gateway.authEnv").
   # Only the identity provider's address differs: the stub below instead of the identity Service. The drift tests
   # compare the two.
