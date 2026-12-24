@@ -11,10 +11,10 @@ declare module "vitest" {
   }
 }
 
-/** The status of one GET through the stack, or 0 when nothing answered. */
-function statusOf(stack: StackInfo, path: string, token: string): Promise<number> {
+/** The status of one GET through a Traefik of the stack, or 0 when nothing answered. */
+function statusOf(stack: StackInfo, url: string, token: string): Promise<number> {
   return new Promise((resolve) => {
-    const req = request(`${stack.baseUrl}${path}`, { headers: { host: stack.host, authorization: `Bearer ${token}` }, timeout: 2000 }, (res) => {
+    const req = request(url, { headers: { host: stack.host, authorization: `Bearer ${token}` }, timeout: 2000 }, (res) => {
       res.resume();
       resolve(res.statusCode ?? 0);
     });
@@ -39,12 +39,14 @@ export default async function setup(project: TestProject): Promise<() => void> {
     const stack = startStack();
     const token = tokenSigner(stack.privateKeyPem)({ groups: ["/trader"] });
     const deadline = Date.now() + 90_000;
-    let status = 0;
-    while (status !== 200 && Date.now() < deadline) {
-      status = await statusOf(stack, "/v1/me", token);
-      if (status !== 200) await new Promise((resolve) => setTimeout(resolve, 1000));
+    for (const url of [`${stack.baseUrl}/v1/me`, `${stack.tracedUrl}/v1/me`, `${stack.tempoUrl}/ready`]) {
+      let status = 0;
+      while (status !== 200 && Date.now() < deadline) {
+        status = await statusOf(stack, url, token);
+        if (status !== 200) await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      if (status !== 200) throw new Error(`the stack never got ready: GET ${url} answered ${status}`);
     }
-    if (status !== 200) throw new Error(`the stack never got ready: GET /v1/me answered ${status}`);
     project.provide("stack", stack);
   } catch (error) {
     teardown();

@@ -3,22 +3,29 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT } from "./chart.js";
+import { stringify } from "yaml";
+
+import { ROOT, readYaml } from "./chart.js";
 import { AUDIENCE, ISSUER, newKeyPair } from "./tokens.js";
 
 const COMPOSE_FILE = join(ROOT, "local", "compose.yaml");
 const PROJECT = "gateway-e2e";
 /**
- * Run files: the stub identity provider's documents, oauth2-proxy's secrets and, after a run, the containers' logs.
- * Ignored by git.
+ * Run files: the stub identity provider's documents, oauth2-proxy's secrets, the configuration of the Traefik with
+ * traces and, after a run, the containers' logs. Ignored by git.
  */
 const RUN_DIR = join(ROOT, ".run");
 const IDP_DIR = join(RUN_DIR, "idp");
 const SECRETS_DIR = join(RUN_DIR, "secrets");
+const TRAEFIK_DIR = join(RUN_DIR, "traefik");
 
 export interface StackInfo {
   /** Where Traefik's entry point "web" is published on this machine. */
   baseUrl: string;
+  /** The same of the second Traefik, which sends traces. */
+  tracedUrl: string;
+  /** The API of the Tempo that takes them. */
+  tempoUrl: string;
   /** The Host header every route matches. */
   host: string;
   /** The private key of this run's identity provider: the tests sign their tokens with it. */
@@ -37,6 +44,7 @@ const composeEnv = (): NodeJS.ProcessEnv => ({
   ...process.env,
   GATEWAY_E2E_IDP_DIR: IDP_DIR,
   GATEWAY_E2E_SECRETS_DIR: SECRETS_DIR,
+  GATEWAY_E2E_TRAEFIK_DIR: TRAEFIK_DIR,
 });
 
 /**
@@ -49,6 +57,15 @@ function writeSecrets(): void {
   mkdirSync(SECRETS_DIR, { recursive: true, mode: 0o755 });
   const secrets = { OAUTH2_PROXY_CLIENT_SECRET: randomBytes(16).toString("hex"), OAUTH2_PROXY_COOKIE_SECRET: randomBytes(16).toString("hex") };
   for (const [key, value] of Object.entries(secrets)) writeFileSync(join(SECRETS_DIR, key), value, { mode: 0o444 });
+}
+
+/** traefik.yaml with the tracing of the chart's values switched on, sent to this stack's Tempo. */
+function writeTracedTraefik(): void {
+  rmSync(TRAEFIK_DIR, { recursive: true, force: true });
+  mkdirSync(TRAEFIK_DIR, { recursive: true, mode: 0o755 });
+  const endpoint = String(readYaml("helm/traefik-values.yaml")["tracing"]["otlp"]["http"]["endpoint"]).replace("tempo.monitoring", "tempo");
+  const config = { ...readYaml("local/traefik/traefik.yaml"), tracing: { otlp: { http: { endpoint } } } };
+  writeFileSync(join(TRAEFIK_DIR, "traefik.yaml"), stringify(config), { mode: 0o644 });
 }
 
 /** Writes the stub identity provider's key set and discovery document at the paths Keycloak serves them. */
@@ -77,14 +94,18 @@ export function startStack(): StackInfo {
   const { privateKeyPem, jwks } = newKeyPair();
   writeIdentityProvider(jwks);
   writeSecrets();
+  writeTracedTraefik();
   const env = composeEnv();
   // A killed run may have left the project behind.
   compose(["down", "-v", "--remove-orphans"], env);
   const up = compose(["up", "-d"], env);
   if (up.status !== 0) throw new Error(`docker compose up failed:\n${up.output}`);
-  const port = compose(["port", "traefik", "8000"], env).output.trim().split(":").at(-1) ?? "";
-  if (!/^\d+$/.test(port)) throw new Error(`no published port for Traefik: "${port}"`);
-  return { baseUrl: `http://127.0.0.1:${port}`, host: "chance.example", privateKeyPem };
+  const published = (service: string, containerPort: string): string => {
+    const port = compose(["port", service, containerPort], env).output.trim().split(":").at(-1) ?? "";
+    if (!/^\d+$/.test(port)) throw new Error(`no published port for ${service}: "${port}"`);
+    return `http://127.0.0.1:${port}`;
+  };
+  return { baseUrl: published("traefik", "8000"), tracedUrl: published("traefik-traced", "8000"), tempoUrl: published("tempo", "3200"), host: "chance.example", privateKeyPem };
 }
 
 /** Keeps the containers' logs in .run/logs, removes the stack and whatever is left by name. */
@@ -97,4 +118,5 @@ export function stopStack(): void {
   if (leftovers.length > 0) docker(["rm", "-f", ...leftovers]);
   rmSync(IDP_DIR, { recursive: true, force: true });
   rmSync(SECRETS_DIR, { recursive: true, force: true });
+  rmSync(TRAEFIK_DIR, { recursive: true, force: true });
 }

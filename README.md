@@ -58,6 +58,31 @@ convention. Everything is in [`helm/traefik-values.yaml`](helm/traefik-values.ya
   lists only 80 and 443. In a cluster: `kubectl -n gateway port-forward deploy/traefik 9464`, then
   `curl -s localhost:9464/metrics | head`. The local stack (`local/`) has no metrics entry point.
 
+## Traces
+
+The services send traces with OpenTelemetry (ADR-072), and Traefik can as well: `tracing.otlp.enabled: true` in
+[`helm/traefik-values.yaml`](helm/traefik-values.yaml) switches it on. It is off by default. A trace then begins at the first
+service, and nothing from outside has a say in it, since `strip-identity` deletes the trace context a client sends.
+
+Switched on, a trace begins at the gateway (service name `gateway`): a span for the request, below it one for the token check
+(`AuthRequest`) and one for the call to the service (`ReverseProxy`), whose `traceparent` the service gets. The access log
+then names the trace of each request. Before that, two things have to be weighed:
+
+- **A client's `traceparent` is taken over.** Traefik reads it before any Middleware runs, and has no option against it
+  ([traefik/traefik#14602](https://github.com/traefik/traefik/issues/14602)). So a stranger can choose the id of a trace,
+  write a `tracestate` into its spans, and with the sampled flag keep the gateway and every service behind it from
+  recording the request. Two ways around it: leave the traces of the gateway off, which costs only its own share of the
+  picture (`traefik_*` has the times), or put a proxy in front that deletes the header. `tests/e2e/tracing.test.ts` holds
+  what Traefik does now, so an update that changes it shows.
+- **Not everything can be taken out of the spans.** Traefik adds the path, the names of the query's parameters, the client's
+  address and its user agent by itself. An invite code or a payment page's id stands in a path, so every value ends after
+  7 characters (`OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`): `/v1/inv`, `203.0.1`. What stays: the whole address of a client
+  that asks for a blocked path, in the span's error message, and Traefik's own command line, which holds no secret. No
+  header is recorded.
+
+No NetworkPolicy selects the Traefik Pods, so the way to the store needs no rule here; the store's own policy has to admit the
+namespace `gateway`, as it does the services'.
+
 ## Routes
 
 The routing table and what the gateway checks on each route. The gateway is the coarse first
@@ -192,6 +217,7 @@ published again stops the run.
 | ReferenceGrant | honoured for backends in another namespace (`isReferenceGranted` in the same file) |
 | oauth2-proxy | v7.15.6 (2026-11-05), `sha256:c3415e86...12048` |
 | busybox (smoke test) | 1.38.0 with digest, the same pin as the service charts |
+| Tempo (local stack only) | 2.9.0, image pinned by digest |
 | Helm | v4.3.1, locally and in the pipeline |
 | kubeconform | v0.8.0 (in the pipeline its image `ghcr.io/yannh/kubeconform`, pinned by digest), Kubernetes schemas 1.35.0, the CRD schemas of github.com/datreeio/CRDs-catalog at commit `89c736bd` |
 | actionlint | 1.7.12, image pinned by digest |
@@ -303,6 +329,7 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 | `tests/e2e/blocked.test.ts` | `/v1/internal` (the admission of share links too), `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision; neither does a trace context |
 | `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header and the policy, the same flood on another API route does not, a flood of guessed share links is cut short as well, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again; every route class answers the `RateLimit-Policy` of its limit, the 401 too, and a blocked path none |
+| `tests/e2e/tracing.test.ts` | Through a second Traefik with the chart's traces switched on, read back from a Tempo: one trace from the gateway to the service, the token check as before, no code, query, token, cookie or user agent in a span, and what a client's `traceparent` still does |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
 
 What the proof found, each fixed in the chart and kept by a test:
@@ -359,7 +386,7 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` wit
 
 ## Known limits and open points
 
-- The `e2e` job pulls four public images (Traefik, oauth2-proxy, BusyBox, whoami) without logging in, so a registry's
+- The `e2e` job pulls five public images (Traefik, oauth2-proxy, BusyBox, whoami, Tempo) without logging in, so a registry's
   rate limit on a shared runner address can fail a run; running it again fixes that.
 - Auth fails closed when oauth2-proxy is down, by construction: Traefik's ForwardAuth answers 5xx when it cannot reach
   its address and has no switch to let requests through, and every protected chain has an `auth-*` entry before the
