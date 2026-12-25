@@ -91,10 +91,22 @@ jobs:
 
       - name: Manifests against the schemas (Kubernetes, Gateway API, Traefik, cert-manager)
         run: |
+          # GitHub sometimes refuses the schemas for a moment. Only that is tried again, not a manifest with a mistake.
           validate() {
-            docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
-              -schema-location default \
-              -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$CRD_CATALOG_COMMIT/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" -
+            local manifests result pause
+            manifests=$(cat)
+            for pause in 10 30 0; do
+              if result=$(docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+                -schema-location default \
+                -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$CRD_CATALOG_COMMIT/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" - <<< "$manifests"); then
+                echo "$result"
+                return
+              fi
+              grep -q 'failed downloading schema' <<< "$result" || break
+              sleep "$pause"
+            done
+            echo "$result"
+            return 1
           }
           check() {
             echo "::group::$1"
