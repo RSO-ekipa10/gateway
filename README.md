@@ -47,6 +47,9 @@ convention. Everything is in [`helm/traefik-values.yaml`](helm/traefik-values.ya
   `web` or `websecure`, and `ports.metrics.expose.default: false` leaves it out of the LoadBalancer Service, so no
   route of the Gateway and no public address reaches it. Scrapes are kept out of the access log and of the
   entry-point request counters (`ports.metrics.observability`).
+- **One second.** `metrics.prometheus.buckets` adds a limit at 1 s to Traefik's own (0.1, 0.3, 1.2 and 5 s). The request
+  objective of the platform, 99 % of the requests answered within a second, is counted from it; without it the panels and
+  alerts of the objective have nothing to read.
 - **Discovery.** The Traefik chart (42.3.1, `templates/_podtemplate.tpl`) writes `prometheus.io/scrape: "true"`,
   `prometheus.io/path: /metrics` and `prometheus.io/port: "9464"` on its Pods from `metrics.prometheus.entryPoint`
   and that entry point's port; the Prometheus of the platform keeps Pods with these annotations. A

@@ -217,6 +217,11 @@ describe("Traefik and the backends", () => {
     expect(values["deployment"]["podAnnotations"]).toBeUndefined();
   });
 
+  it("count what was answered within a second, which the request objective is about, next to Traefik's own limits", () => {
+    const limits = (readYaml("helm/traefik-values.yaml")["metrics"]["prometheus"]["buckets"] as string).split(",").map(Number);
+    expect(limits).toEqual([0.1, 0.3, 1, 1.2, 5]);
+  });
+
   it("read IngressRoutes and Middlewares only from the Gateway's namespace, so none made elsewhere becomes a route", () => {
     const providers = readYaml("helm/traefik-values.yaml")["providers"];
     expect(providers["kubernetesCRD"]["namespaces"]).toEqual(["gateway"]);
