@@ -15,6 +15,14 @@ versionOverride: v3.7.17
 # the replicas share no ACME state. Each replica keeps its own RateLimit counters.
 deployment:
   replicas: 2
+  # The load balancer asks each node every 5 s and leaves it after two bad answers, and Traefik is ready within a second
+  # of its start. So an old Pod answers on for 20 s after its end was decided, and a new one stands for 15 s before the
+  # other old one goes; without both, the two were replaced within two seconds and connections failed meanwhile.
+  minReadySeconds: 15
+  lifecycle:
+    preStop:
+      sleep:
+        seconds: 20
 podDisruptionBudget:
   enabled: true
   minAvailable: 1

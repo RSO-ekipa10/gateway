@@ -17,6 +17,11 @@ describe("oauth2-proxy", () => {
     expect(deployment?.["spec"]["replicas"]).toBe(2);
     expect(deployment?.["spec"]["strategy"]["rollingUpdate"]).toEqual({ maxSurge: 0, maxUnavailable: 1 });
 
+    // A Pod on its way out answers until nobody sends it anything, well within its grace period.
+    const pod = deployment?.["spec"]["template"]["spec"];
+    expect(pod["containers"][0]["lifecycle"]["preStop"]["sleep"]["seconds"]).toBeGreaterThanOrEqual(5);
+    expect(pod["terminationGracePeriodSeconds"] ?? 30).toBeGreaterThan(pod["containers"][0]["lifecycle"]["preStop"]["sleep"]["seconds"] + 10);
+
     const [budget, ...others] = budgets(docs);
     expect(others).toEqual([]);
     expect(budget?.["spec"]["minAvailable"]).toBe(1);
@@ -45,5 +50,14 @@ describe("Traefik (its chart values, installed in prod only)", () => {
     expect(values["deployment"]["replicas"]).toBe(2);
     expect(values["podDisruptionBudget"]).toEqual({ enabled: true, minAvailable: 1 });
     expect(values["updateStrategy"]).toEqual({ type: "RollingUpdate", rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } });
+  });
+
+  it("gives the load balancer time to leave an old Pod and to find the new one", () => {
+    // Two missed probes, 5 s apart, take a node out.
+    const { minReadySeconds, lifecycle, terminationGracePeriodSeconds } = readYaml("helm/traefik-values.yaml")["deployment"];
+    expect(minReadySeconds).toBeGreaterThan(10);
+    expect(lifecycle["preStop"]["sleep"]["seconds"]).toBeGreaterThan(minReadySeconds);
+    // The chart's 60 s hold the wait and Traefik's own 10 s for the requests it still has.
+    expect(terminationGracePeriodSeconds ?? 60).toBeGreaterThan(lifecycle["preStop"]["sleep"]["seconds"] + 10);
   });
 });

@@ -397,7 +397,9 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` wit
   and looks.
 - Two replicas of Traefik and of oauth2-proxy in prod, each with a PodDisruptionBudget of `minAvailable: 1` and
   rolling updates with `maxSurge: 0`, `maxUnavailable: 1`: a rollout takes one Pod down before it starts the next, so
-  it never needs room for a third on the small node, and a drain waits until the other Pod is ready. Both replicas sit
+  it never needs room for a third on the small node, and a drain waits until the other Pod is ready. An old Traefik
+  answers on for 20 s, until the load balancer has left its node, and a new one stands for 15 s before the next is
+  replaced; an old oauth2-proxy answers on for 5 s. Both replicas sit
   on the one node until the cluster autoscaler adds a second, so they protect against the loss of a Pod and against
   rollouts, not against the loss of the node.
 - The `helm test` on the HTTPS listener checks only that HTTP redirects (301); the rest is to be checked by hand on the
