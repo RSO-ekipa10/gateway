@@ -84,6 +84,11 @@ spec:
               port: http
             periodSeconds: 2
             failureThreshold: 30
+          # Traefik may still send it token checks for a moment after its end was decided; a refused one is a 5xx.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           readinessProbe:
             httpGet:
               path: {{ .Values.auth.probes.path }}
