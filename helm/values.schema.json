@@ -409,13 +409,13 @@
                   ],
                   "properties": {
                     "path": {
-                      "type": "string",
-                      "pattern": "^/[A-Za-z0-9._~/-]*$"
+                      "type": "string"
                     },
                     "type": {
                       "enum": [
                         "Exact",
-                        "PathPrefix"
+                        "PathPrefix",
+                        "RegularExpression"
                       ]
                     },
                     "method": {
@@ -428,6 +428,30 @@
                         "DELETE",
                         "OPTIONS"
                       ]
+                    }
+                  },
+                  "if": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "RegularExpression"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "path": {
+                        "pattern": "^\\^/[^\"`\\s]*\\$$"
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "path": {
+                        "pattern": "^/[A-Za-z0-9._~/-]*$"
+                      }
                     }
                   }
                 }

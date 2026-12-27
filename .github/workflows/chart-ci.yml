@@ -89,14 +89,29 @@ jobs:
           fi
           echo "Traefik chart $TRAEFIK_CHART_VERSION in both workflows"
 
+      - name: This week for the schemas
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Schemas of the runs before
+        # A new set every week, so that a corrected schema arrives. Not the name of the shared workflow, which keeps fewer.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/schemas
+          key: chart-schemas-${{ steps.week.outputs.week }}-${{ hashFiles('helm/**') }}
+          restore-keys: chart-schemas-${{ steps.week.outputs.week }}-
+
       - name: Manifests against the schemas (Kubernetes, Gateway API, Traefik, cert-manager)
         run: |
-          # GitHub sometimes refuses the schemas for a moment. Only that is tried again, not a manifest with a mistake.
+          mkdir -p "$RUNNER_TEMP/schemas"
+          # GitHub sometimes refuses the schemas for a moment. Only that is tried again, not a manifest with a mistake,
+          # and only for the schemas that are still missing.
           validate() {
             local manifests result pause
             manifests=$(cat)
-            for pause in 10 30 0; do
-              if result=$(docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+            for pause in 10 30 60 0; do
+              if result=$(docker run --rm -i --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/schemas":/schemas "$KUBECONFORM_IMAGE" \
+                -cache /schemas -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
                 -schema-location default \
                 -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$CRD_CATALOG_COMMIT/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" - <<< "$manifests"); then
                 echo "$result"

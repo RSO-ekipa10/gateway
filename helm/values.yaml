@@ -52,13 +52,13 @@ backends:
   audit: { service: audit, port: 8080 }
   paymentProvider: { service: payment-provider, port: 8080 }
   identity: { service: identity, port: 8080 }
-  # The web UI does not exist yet: "/" answers 500 until a Service of this name does.
   web: { service: web, port: 8080 }
 
 # The routing table, one HTTPRoute per entry. Each rule names a class, which decides the
-# Middleware chain it gets, and its matches: a path prefix unless "type: Exact", for any method unless "method" is set.
-# When several matches fit a request, the most specific one wins: an exact path before a prefix, a longer prefix before
-# a shorter one, a match with a method before one without.
+# Middleware chain it gets, and its matches: a path prefix unless "type" says Exact or RegularExpression, for any method
+# unless "method" is set. When several matches fit a request, the most specific one wins: an exact path before the rest,
+# then the longer value (an expression counts by its length too), then a match with a method before one without.
+# Traefik anchors no expression, so each one needs its own ^ and $; the schema refuses one without them.
 #
 # Classes (README "Middlewares"):
 #   public          no token; no-store headers and the public rate limit
@@ -105,14 +105,15 @@ routes:
         matches:
           - { path: /v1/tenants, type: Exact, method: GET }
           - { path: /v1/tenants/, type: Exact, method: GET }
+          # Suspending and reactivating an organization; its id stands in the middle, so no prefix can say it.
+          - { path: "^/v1/tenants/[^/]+/(suspend|reactivate)/?$", type: RegularExpression, method: POST }
       # Creating a tenant: any valid token (tenants checks the verified address and its own limits), under a rate
       # limit of its own. Another method on the exact path falls to the prefix rule, and tenants answers it.
       - class: tenant-create
         matches:
           - { path: /v1/tenants, type: Exact, method: POST }
           - { path: /v1/tenants/, type: Exact, method: POST }
-      # One tenant's invites, members and roles (/v1/tenants/{id}/...; tenants checks tenant-admin, and platform-admin
-      # for suspending and reactivating), the caller's own
+      # One tenant's invites, members and roles (/v1/tenants/{id}/...; tenants checks tenant-admin), the caller's own
       # memberships (/v1/me...), accepting an invite and joining by a share link: a valid token without any
       # organization is enough, since these are how a user joins one.
       - class: user

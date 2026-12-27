@@ -4,7 +4,7 @@ The API gateway of **Chance**: the single public entry point of the cluster. It 
 token and the coarse role of each route, limits the request rate, and routes by path prefix to the services. This is
 a configuration repository (Helm values and templates), not a service: there is no code to build, and the checks run
 on the rendered manifests and on a local copy of the gateway in Docker. Decision record: ADR-034 (Traefik through the
-Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working default).
+Gateway API, JWT checks by ForwardAuth).
 
 ## Parts
 
@@ -89,18 +89,19 @@ namespace `gateway`, as it does the services'.
 ## Routes
 
 The routing table and what the gateway checks on each route. The gateway is the coarse first
-line: it checks that a token is valid and, on the tenant list, that it carries the realm role `platform-admin`. Every
-service checks the token and the role again. No route checks a tenant role (token contract v2, ADR-059): that role is
+line: it checks that a token is valid and, on the tenant list and for suspending or reactivating a tenant, that it
+carries the realm role `platform-admin`. Every service checks the token and the role again. No route checks a tenant role (token contract v2, ADR-059): that role is
 a group of the token's one organization (`organization.<alias>.groups`), a claim path that contains the alias, which
 oauth2-proxy cannot read, so tenants, markets, payments and audit enforce `tenant-admin` and `trader` themselves. The
 rules live in [`helm/values.yaml`](helm/values.yaml) under `routes`; where two matches fit a request, the more specific
-one wins (an exact path, then the longer prefix, then a match with a method).
+one wins (an exact path, then the longer prefix or expression, then a match with a method).
 
 | Path | Method | Backend | Class | Who gets through |
 |---|---|---|---|---|
 | `/v1/tenants`, `/v1/tenants/` (exact) | GET | tenants | `platform-admin` | list tenants: the role `platform-admin` |
 | `/v1/tenants`, `/v1/tenants/` (exact) | POST | tenants | `tenant-create` | create a tenant: any valid token (tenants checks the verified address and its own limits), under the rate limit `rl-tenant-create` |
-| `/v1/tenants/...` | any | tenants | `user` | one tenant's invites, members and roles, and suspending or reactivating it: any valid token (tenants checks `tenant-admin` or `platform-admin`) |
+| `/v1/tenants/{id}/suspend`, `/v1/tenants/{id}/reactivate` (an expression, with or without the slash) | POST | tenants | `platform-admin` | suspend or reactivate a tenant: the role `platform-admin` |
+| `/v1/tenants/...` (any other) | any | tenants | `user` | one tenant's invites, members and roles: any valid token (tenants checks `tenant-admin`) |
 | `/v1/me...`, `/v1/invites/...`, `/v1/share-joins` | any | tenants | `user` | any valid token, also without an organization (accepting an invite or joining by a share link is how a user gets one) |
 | `/v1/markets/...` | any | markets | `user` | any valid token (markets checks `trader` and `tenant-admin`) |
 | `/v1/shared-markets/lookup` (exact) | `POST` | markets | `public` | what a share link shows: no token needed, the link's own is in the body; a bearer token passes unchecked and markets verifies it |
@@ -114,7 +115,7 @@ one wins (an exact path, then the longer prefix, then a match with a method).
 | `/realms/chance/...` | any | identity | `public` | login, registration and token endpoints for browsers |
 | `/resources/...` | any | identity | `static` | the login pages' static files |
 | `/v1/internal/...`, `/admin/...`, `/realms/master/...` | any | (none) | `deny` | nobody: always 403 |
-| `/` (anything else) | any | web | `web` | the web UI, public; the Service `web` is a placeholder until the UI exists |
+| `/` (anything else) | any | web | `web` | the web UI, public |
 
 Never routed: the Keycloak admin console and the master realm, oauth2-proxy's own `/oauth2/...`, the trading Service's
 internal port 8081 and every service's health endpoints. A path that matches nothing goes to the web UI, which is why
@@ -216,7 +217,7 @@ published again stops the run.
 | Gateway API CRDs | v1.6.3, Standard channel, `standard-install.yaml` `sha256:356c2b8e...eff977fe5`: 10 CRDs and the ValidatingAdmissionPolicy `safe-upgrades` with its binding. Traefik 3.7 documents support for v1.6.3 of the Standard channel; the release has only the two install files (standard and experimental), no chart |
 | cert-manager | v1.21.3, chart `oci://quay.io/jetstack/charts/cert-manager`, archive `sha256:9ec67938...bb373a17`; its five images (controller, webhook, cainjector, acmesolver, startupapicheck) pinned by the digest of their multi-arch index in `helm/cert-manager-values.yaml`; the HTTP-01 solver through the Gateway API with `config.gatewayAPI.enabled` |
 | ExtensionRef filters | `group: traefik.io`, `kind: Middleware`, read through Traefik's CRD provider (`loadMiddlewares` in `pkg/provider/kubernetes/gateway/httproute.go`, v3.7.17) |
-| Route precedence in Traefik | an exact path, then the longer prefix, then a method (`buildMatchRule` in the same file: exact +100000, prefix +10000 and 100 per character, method +1000) |
+| Route precedence in Traefik | an exact path, then the longer prefix or expression, then a method (`buildMatchRule` in the same file: exact +100000, prefix and expression +10000 and 100 per character, method +1000). An expression becomes `PathRegexp` as written, anchored nowhere |
 | ReferenceGrant | honoured for backends in another namespace (`isReferenceGranted` in the same file) |
 | oauth2-proxy | v7.15.6 (2026-11-05), `sha256:c3415e86...12048` |
 | busybox (smoke test) | 1.38.0 with digest, the same pin as the service charts |
@@ -301,8 +302,8 @@ helm/traefik-values.yaml`, into the same kubeconform). The cert-manager chart re
 oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 --namespace cert-manager --values
 helm/cert-manager-values.yaml`; kubeconform finds no schema for its six CRDs and checks the rest. `values.schema.json` refuses an unknown key (so no
 `clientSecret`), an extra environment name with SECRET, PASSWORD, TOKEN, PRIVATE or CREDENTIAL in it, an image without
-a digest, a malformed host name, more than two oauth2-proxy replicas, a route class that does not exist and a path
-that does not start with `/`.
+a digest, a malformed host name, more than two oauth2-proxy replicas, a route class that does not exist, a path
+that does not start with `/` and an expression that does not start with `^/` and end with `$`.
 
 `local/` holds the gateway as Docker Compose runs it: the chart's Traefik and oauth2-proxy with a stub identity
 provider and one echo container per backend. Its routes are written as Traefik file-provider configuration
@@ -327,8 +328,8 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 | Test file | What it shows |
 |---|---|
 | `tests/drift/chart-and-local.test.ts` | The routes with their priorities, the Middleware chains, oauth2-proxy's settings and its secrets as files at the same paths (never as environment variables), the image pins, the entry points' request hardening and the forwarding timeouts are the same in the chart (rendered with the default, dev and prod values) and in `local/` |
-| `tests/e2e/routing.test.ts` | Every prefix of the routing table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; the lookup of a share link is open for `POST` on its exact path only; paths that only look like a prefix reach no service; another host name matches nothing; a backend that holds its response headers back for more than 30 s gets the gateway's 504 |
-| `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
+| `tests/e2e/routing.test.ts` | Every prefix of the routing table reaches its service, with the path unchanged and the token passed on; an exact path and a method rule win over a prefix; the lookup of a share link is open for `POST` on its exact path only; no spelling of suspending a tenant (`//`, `..`, `%73`, a slash at the end) gets around the role; paths that only look like a prefix reach no service; another host name matches nothing; a backend that holds its response headers back for more than 30 s gets the gateway's 504 |
+| `tests/e2e/auth.test.ts` | No token: 401 on every protected route, and the public routes need none; a valid token without `platform-admin` (also a group of that name): 403 on the tenant list and on suspending and reactivating a tenant; a token from another issuer, for another audience, expired, signed with another key, `alg` none or HS256, Basic credentials and a token in the query string: 401; an audience list with `chance` in it passes |
 | `tests/e2e/blocked.test.ts` | `/v1/internal` (the admission of share links too), `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision; neither does a trace context |
 | `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header and the policy, the same flood on another API route does not, a flood of guessed share links is cut short as well, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again; every route class answers the `RateLimit-Policy` of its limit, the 401 too, and a blocked path none |
@@ -371,21 +372,20 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` wit
 `contents: read`, Helm 4, the same actionlint and kubeconform images by digest, `bash` as the shell. Its tool versions
 (`env`) are bumped by hand, as there.
 
-## Not done yet
+## In AKS
 
-- **First deploy.** Nothing has run on Azure yet, only in a local cluster.
-- **Public host and certificate.** Until the organization variable `PUBLIC_HOST` is set and visible to this repository,
-  pull requests check with the stand-in host, and a release stops. The certificate also needs that name to lead to the
-  Traefik Service.
-- **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
-  `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
-- **Organization secret.** `GATEWAY_ENV` is not created; `deployments` turns it into the Secret `gateway-env`, which
-  holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and `OAUTH2_PROXY_COOKIE_SECRET=...`), and
-  restarts oauth2-proxy when they change. Each value becomes its file as written, without a trailing newline; the cookie secret must be 16, 24
-  or 32 bytes, or oauth2-proxy does not start.
-- **What only a cluster can prove** ("Local proof"): Traefik's own translation of the Gateway API objects,
-  cert-manager, the redirect, the NetworkPolicy, the probes and `helm test`. They are the first things to check after
-  the first install.
+The gateway runs in AKS since 25 December 2026, installed by Argo CD, on the host name of `PUBLIC_HOST` with a
+certificate from Let's Encrypt. After every sync the smoke test runs there: oauth2-proxy answers and refuses a request
+without a token, and plain HTTP gets the 301 to HTTPS. The cluster is off while nobody works on it, and then the address
+does not answer.
+
+- **Not tried there yet.** That the NetworkPolicy keeps every Pod but Traefik's away from oauth2-proxy.
+- **Required checks.** `main` takes pull requests only, and only with a green `pipeline / test`. `chart-rules / test` and
+  `chart-rules / e2e` are not required, so look at them before merging; a red one still stops the release.
+- **The Secret.** `gateway-env` holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and
+  `OAUTH2_PROXY_COOKIE_SECRET=...`). `deployments` makes it from the organization secret `GATEWAY_ENV` and restarts
+  oauth2-proxy when they change. Each value becomes its file as written, without a trailing newline; the cookie secret
+  must be 16, 24 or 32 bytes, or oauth2-proxy does not start.
 
 ## Known limits and open points
 
@@ -399,11 +399,9 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` wit
   rolling updates with `maxSurge: 0`, `maxUnavailable: 1`: a rollout takes one Pod down before it starts the next, so
   it never needs room for a third on the small node, and a drain waits until the other Pod is ready. An old Traefik
   answers on for 20 s, until the load balancer has left its node, and a new one stands for 15 s before the next is
-  replaced; an old oauth2-proxy answers on for 5 s. Both replicas sit
-  on the one node until the cluster autoscaler adds a second, so they protect against the loss of a Pod and against
-  rollouts, not against the loss of the node.
-- The `helm test` on the HTTPS listener checks only that HTTP redirects (301); the rest is to be checked by hand on the
-  HTTPS listener after the first install.
+  replaced; an old oauth2-proxy answers on for 5 s. Nothing spreads the two over the nodes, so both can sit on the same
+  one: they protect against the loss of a Pod and against rollouts, not surely against the loss of a node.
+- With TLS on, the smoke test asks only whether HTTP redirects (301); it does not look behind the HTTPS listener.
 - The services run in one namespace, `prod`, which holds every service of the environment; `services.namespace`
   changes it.
 - RateLimit counts per client address and per Traefik replica; `externalTrafficPolicy: Local` keeps the client

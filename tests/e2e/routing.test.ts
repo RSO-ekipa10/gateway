@@ -22,7 +22,7 @@ describe("every prefix of the routing table", () => {
 });
 
 describe("which rule of a service wins", () => {
-  it("the exact /v1/tenants is for platform-admin, anything below it for any valid token", async () => {
+  it("the exact /v1/tenants is for platform-admin, a tenant's members for any valid token", async () => {
     const tenantAdmin = tokenOf({ groups: ["/tenant-admin"] });
     const platformAdmin = tokenOf({ roles: ["platform-admin"] });
     expect((await send({ path: "/v1/tenants", token: tenantAdmin })).status).toBe(403);
@@ -39,6 +39,23 @@ describe("which rule of a service wins", () => {
       expect(reply.backend, path).toBeNull();
     }
     expect((await send({ path: "/v1/tenants/", token: tokenOf({ roles: ["platform-admin"] }) })).status).toBe(200);
+  });
+
+  it("no spelling of suspending or reactivating a tenant lets a tenant-admin in", async () => {
+    const tenantAdmin = tokenOf({ groups: ["/tenant-admin"] });
+    const paths = ["suspend", "reactivate", "suspend/", "suspend//", "/suspend", "./suspend", "members/../suspend", "%73uspend"];
+    for (const path of paths.map((rest) => `/v1/tenants/acme/${rest}`)) {
+      const reply = await send({ method: "POST", path, token: tenantAdmin });
+      expect(reply.status, path).toBe(403);
+      expect(reply.backend, path).toBeNull();
+    }
+  });
+
+  it("a path that only contains suspend is not for platform-admin", async () => {
+    const tenantAdmin = tokenOf({ groups: ["/tenant-admin"] });
+    for (const path of ["/v1/tenants/acme/members/suspend", "/v1/tenants/acme/suspended", "/v1/tenants/suspend", "/v1/tenants/acme/suspend/more"]) {
+      expect((await send({ method: "POST", path, token: tenantAdmin })).status, path).toBe(200);
+    }
   });
 
   it("reading and creating markets need only a valid token: markets checks the tenant role", async () => {
