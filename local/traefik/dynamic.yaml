@@ -115,6 +115,12 @@ http:
       priority: 11515
       middlewares: [gateway-user]
       service: payments
+    payments-user-exchange-rates:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/v1/exchange-rates") || PathPrefix("/v1/exchange-rates/"))'
+      priority: 11815
+      middlewares: [gateway-user]
+      service: payments
     payments-user-webhooks:
       entryPoints: [web]
       rule: 'Host("chance.example") && (Path("/v1/webhooks") || PathPrefix("/v1/webhooks/"))'

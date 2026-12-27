@@ -107,7 +107,7 @@ one wins (an exact path, then the longer prefix or expression, then a match with
 | `/v1/shared-markets/lookup` (exact) | `POST` | markets | `public` | what a share link shows: no token needed, the link's own is in the body; a bearer token passes unchecked and markets verifies it |
 | `/v1/trading/...` | any | trading | `trading` | any valid token, under the stricter rate limit |
 | `/v1/market-data/...` | any | market-data | `user` | any valid token |
-| `/v1/deposits/...`, `/v1/withdrawals/...` | any | payments | `user` | any valid token |
+| `/v1/deposits/...`, `/v1/withdrawals/...`, `/v1/exchange-rates` | any | payments | `user` | any valid token |
 | `/v1/webhooks/payment-provider` (exact) | `POST` | payments | `public` | no token; payments checks the provider's signature |
 | `/v1/webhooks/...` (any other) | any | payments | `user` | any valid token |
 | `/v1/audit/...` | any | audit | `user` | any valid token (audit checks `tenant-admin`) |

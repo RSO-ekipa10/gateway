@@ -133,6 +133,7 @@ routes:
         matches:
           - { path: /v1/deposits }
           - { path: /v1/withdrawals }
+          - { path: /v1/exchange-rates }
           - { path: /v1/webhooks }
   audit:
     backend: audit
