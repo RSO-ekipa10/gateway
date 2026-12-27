@@ -73,6 +73,7 @@ export const routeCases: RouteCase[] = [
   { label: "accept an invite", method: "POST", path: "/v1/invites/K7QM-2XRT/accept", cls: "user", backend: "tenants" },
   { label: "start a deposit", method: "POST", path: "/v1/deposits", cls: "user", backend: "payments" },
   { label: "read a withdrawal", method: "GET", path: "/v1/withdrawals/w-1", cls: "user", backend: "payments" },
+  { label: "read the exchange rates", method: "GET", path: "/v1/exchange-rates", cls: "user", backend: "payments" },
   { label: "another webhook", method: "POST", path: "/v1/webhooks/other", cls: "user", backend: "payments" },
   { label: "the provider's webhook", method: "POST", path: "/v1/webhooks/payment-provider", cls: "public", backend: "payments" },
   { label: "read the audit log", method: "GET", path: "/v1/audit", cls: "user", backend: "audit" },
