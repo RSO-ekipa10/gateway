@@ -58,6 +58,8 @@ export function chartRouters(docs: Doc[]): Router[] {
         let priority: number;
         if (match["path"]["type"] === "Exact") {
           [pathRule, priority] = [`Path("${path}")`, 100_000];
+        } else if (match["path"]["type"] === "RegularExpression") {
+          [pathRule, priority] = [`PathRegexp("${path}")`, 10_000 + 100 * path.length];
         } else if (path === "/") {
           [pathRule, priority] = [`PathPrefix("/")`, 1];
         } else {

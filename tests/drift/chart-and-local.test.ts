@@ -38,6 +38,28 @@ describe("the routing table", () => {
   });
 });
 
+describe("a match by an expression", () => {
+  const helm = (path: string, type: string) =>
+    spawnSync(
+      "helm",
+      ["template", "gateway", "helm", "--namespace", "gateway", "--set-json", `routes.audit.rules=[{"class":"user","matches":[{"path":${JSON.stringify(path)},"type":"${type}"}]}]`],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+
+  it("has to be anchored at both ends, since Traefik looks for it anywhere in the path", () => {
+    expect(helm("^/v1/audit/[^/]+$", "RegularExpression").status).toBe(0);
+    for (const path of ["/v1/audit/[^/]+", "^/v1/audit/[^/]+", "/v1/audit/[^/]+$"]) {
+      const refused = helm(path, "RegularExpression");
+      expect(refused.status, path).not.toBe(0);
+      expect(refused.stderr, path).toContain("does not match pattern");
+    }
+  });
+
+  it("is not taken for a prefix or an exact path", () => {
+    for (const type of ["PathPrefix", "Exact"]) expect(helm("^/v1/audit/[^/]+$", type).status, type).not.toBe(0);
+  });
+});
+
 describe("middlewares", () => {
   // The chart lists a chain's members as {name}, the file provider as plain names; oauth2-proxy is a Service of the
   // namespace in the cluster and a Compose service name locally.
