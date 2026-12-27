@@ -4,7 +4,7 @@ The API gateway of **Chance**: the single public entry point of the cluster. It 
 token and the coarse role of each route, limits the request rate, and routes by path prefix to the services. This is
 a configuration repository (Helm values and templates), not a service: there is no code to build, and the checks run
 on the rendered manifests and on a local copy of the gateway in Docker. Decision record: ADR-034 (Traefik through the
-Gateway API, JWT checks by ForwardAuth; status Proposed, used as the working default).
+Gateway API, JWT checks by ForwardAuth).
 
 ## Parts
 
@@ -115,7 +115,7 @@ one wins (an exact path, then the longer prefix or expression, then a match with
 | `/realms/chance/...` | any | identity | `public` | login, registration and token endpoints for browsers |
 | `/resources/...` | any | identity | `static` | the login pages' static files |
 | `/v1/internal/...`, `/admin/...`, `/realms/master/...` | any | (none) | `deny` | nobody: always 403 |
-| `/` (anything else) | any | web | `web` | the web UI, public; the Service `web` is a placeholder until the UI exists |
+| `/` (anything else) | any | web | `web` | the web UI, public |
 
 Never routed: the Keycloak admin console and the master realm, oauth2-proxy's own `/oauth2/...`, the trading Service's
 internal port 8081 and every service's health endpoints. A path that matches nothing goes to the web UI, which is why
@@ -372,21 +372,20 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` wit
 `contents: read`, Helm 4, the same actionlint and kubeconform images by digest, `bash` as the shell. Its tool versions
 (`env`) are bumped by hand, as there.
 
-## Not done yet
+## In AKS
 
-- **First deploy.** Nothing has run on Azure yet, only in a local cluster.
-- **Public host and certificate.** Until the organization variable `PUBLIC_HOST` is set and visible to this repository,
-  pull requests check with the stand-in host, and a release stops. The certificate also needs that name to lead to the
-  Traefik Service.
-- **Required checks.** No branch rule protects `main` yet. Once one does, it should require `pipeline / test`,
-  `chart-rules / test` and `chart-rules / e2e`, which already run on every pull request.
-- **Organization secret.** `GATEWAY_ENV` is not created; `deployments` turns it into the Secret `gateway-env`, which
-  holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and `OAUTH2_PROXY_COOKIE_SECRET=...`), and
-  restarts oauth2-proxy when they change. Each value becomes its file as written, without a trailing newline; the cookie secret must be 16, 24
-  or 32 bytes, or oauth2-proxy does not start.
-- **What only a cluster can prove** ("Local proof"): Traefik's own translation of the Gateway API objects,
-  cert-manager, the redirect, the NetworkPolicy, the probes and `helm test`. They are the first things to check after
-  the first install.
+The gateway runs in AKS since 25 December 2026, installed by Argo CD, on the host name of `PUBLIC_HOST` with a
+certificate from Let's Encrypt. After every sync the smoke test runs there: oauth2-proxy answers and refuses a request
+without a token, and plain HTTP gets the 301 to HTTPS. The cluster is off while nobody works on it, and then the address
+does not answer.
+
+- **Not tried there yet.** That the NetworkPolicy keeps every Pod but Traefik's away from oauth2-proxy.
+- **Required checks.** `main` takes pull requests only, and only with a green `pipeline / test`. `chart-rules / test` and
+  `chart-rules / e2e` are not required, so look at them before merging; a red one still stops the release.
+- **The Secret.** `gateway-env` holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and
+  `OAUTH2_PROXY_COOKIE_SECRET=...`). `deployments` makes it from the organization secret `GATEWAY_ENV` and restarts
+  oauth2-proxy when they change. Each value becomes its file as written, without a trailing newline; the cookie secret
+  must be 16, 24 or 32 bytes, or oauth2-proxy does not start.
 
 ## Known limits and open points
 
@@ -400,11 +399,9 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` wit
   rolling updates with `maxSurge: 0`, `maxUnavailable: 1`: a rollout takes one Pod down before it starts the next, so
   it never needs room for a third on the small node, and a drain waits until the other Pod is ready. An old Traefik
   answers on for 20 s, until the load balancer has left its node, and a new one stands for 15 s before the next is
-  replaced; an old oauth2-proxy answers on for 5 s. Both replicas sit
-  on the one node until the cluster autoscaler adds a second, so they protect against the loss of a Pod and against
-  rollouts, not against the loss of the node.
-- The `helm test` on the HTTPS listener checks only that HTTP redirects (301); the rest is to be checked by hand on the
-  HTTPS listener after the first install.
+  replaced; an old oauth2-proxy answers on for 5 s. Nothing spreads the two over the nodes, so both can sit on the same
+  one: they protect against the loss of a Pod and against rollouts, not surely against the loss of a node.
+- With TLS on, the smoke test asks only whether HTTP redirects (301); it does not look behind the HTTPS listener.
 - The services run in one namespace, `prod`, which holds every service of the environment; `services.namespace`
   changes it.
 - RateLimit counts per client address and per Traefik replica; `externalTrafficPolicy: Local` keeps the client
