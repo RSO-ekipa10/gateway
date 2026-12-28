@@ -155,12 +155,14 @@ env:
     value: "7"
 
 # Timeouts of the default servers transport, which every backend of the Gateway API routes uses; the chart has no key
-# for the static serversTransport, so they are arguments. 5 s to connect. 30 s for the response headers: longer than
-# any service's own budget for its calls (about 3 s per attempt, a few attempts), so the service answers its own 503
-# or 504 first and the gateway's 504 is the last resort. The idle timeout keeps its default (90 s).
+# for the static serversTransport, so they are arguments. Half a second to connect: a Pod
+# in the same network answers in milliseconds, a dead one never, and the retry of helm/templates/middlewares.yaml goes
+# on to the next. 30 s for the response headers: longer than any service's own budget for its calls (about 3 s per
+# attempt, a few attempts), so the service answers its own 503 or 504 first and the gateway's 504 is the last resort.
+# The idle timeout keeps its default (90 s).
 # local/traefik/traefik.yaml repeats both; the drift tests compare them.
 additionalArguments:
-  - --serversTransport.forwardingTimeouts.dialTimeout=5s
+  - --serversTransport.forwardingTimeouts.dialTimeout=500ms
   - --serversTransport.forwardingTimeouts.responseHeaderTimeout=30s
 
 # The public IP of the cluster. "Local" keeps the client address, which the RateLimit uses as its key.
