@@ -7,7 +7,9 @@ import type { Reply } from "../support/http.js";
 // outcome of requests sent one after the other is always the same.
 
 const trader = () => tokenOf({ groups: ["/trader"] });
-const call = (method: string, path: string) => send({ method, path, token: trader(), deadPod: true });
+// The body has to be whole for the next try too: a shorter one than its length says would end in an error.
+const call = (method: string, path: string) =>
+  send({ method, path, token: trader(), deadPod: true, ...(method === "POST" ? { body: { question: "Will it arrive whole?" } } : {}) });
 
 async function inTurn(count: number, method: string, path: string): Promise<Reply[]> {
   const replies: Reply[] = [];
