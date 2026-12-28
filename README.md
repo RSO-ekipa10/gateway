@@ -20,9 +20,9 @@ Gateway API, JWT checks by ForwardAuth).
 | oauth2-proxy | Target of the ForwardAuth middlewares: validates the bearer JWT and the role | [`helm/templates/oauth2-proxy.yaml`](helm/templates/oauth2-proxy.yaml) |
 | TLS objects | cert-manager Issuer (Let's Encrypt HTTP-01 through the Gateway, or self-signed) and Certificate | [`helm/templates/certificate.yaml`](helm/templates/certificate.yaml) |
 | ReferenceGrant | Lets the routes in `gateway` name Services of the services' namespace, each by name | [`helm/templates/referencegrant.yaml`](helm/templates/referencegrant.yaml) |
-| NetworkPolicy | On in the prod values: admits only Traefik to oauth2-proxy | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
+| NetworkPolicy | On in the prod values: admits only Traefik to oauth2-proxy, which itself reaches only the identity provider and DNS | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
 | PodDisruptionBudgets | `minAvailable: 1` for oauth2-proxy when it runs more than one replica (prod), and for Traefik | [`helm/templates/pdb.yaml`](helm/templates/pdb.yaml); `podDisruptionBudget` in [`helm/traefik-values.yaml`](helm/traefik-values.yaml) |
-| Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
+| Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers over HTTPS with its routes and their checks | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
 
 ```
 browser / provider
@@ -382,7 +382,7 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` wit
 
 The gateway runs in AKS since 25 December 2026, installed by Argo CD, on the host name of `PUBLIC_HOST` with a
 certificate from Let's Encrypt. After every sync the smoke test runs there: oauth2-proxy answers and refuses a request
-without a token, and plain HTTP gets the 301 to HTTPS. The cluster is off while nobody works on it, and then the address
+without a token, plain HTTP gets the 301 to HTTPS, and over HTTPS a closed route and one without its token are refused. The cluster is off while nobody works on it, and then the address
 does not answer.
 
 - **Tried there.** The NetworkPolicy keeps every Pod but Traefik's away from oauth2-proxy (28 December 2026). An update
@@ -410,7 +410,9 @@ does not answer.
   replaced; an old oauth2-proxy answers on for 5 s. The scheduler prefers a node of its own for each of the two
   (`topologySpreadConstraints`), but does not insist: with one node both run on it, and nothing moves them apart when a
   second one joins later, until the next rollout.
-- With TLS on, the smoke test asks only whether HTTP redirects (301); it does not look behind the HTTPS listener.
+- The smoke test asks over HTTPS for a closed route (403) and for one that needs a token (401), but it cannot check the
+  certificate, and it asks for no page, since the web UI may start later than the gateway. The workflows of `deployments` ask
+  the public address for both after a start and after a release.
 - The services run in one namespace, `prod`, which holds every service of the environment; `services.namespace`
   changes it.
 - RateLimit counts per client address and per Traefik replica; `externalTrafficPolicy: Local` keeps the client

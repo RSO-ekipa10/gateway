@@ -24,6 +24,6 @@ auth:
     limits:
       memory: 64Mi
 
-# Only Traefik asks oauth2-proxy whether a token is good.
+# Only Traefik asks oauth2-proxy whether a token is good, and it asks only the identity provider, for the keys.
 networkPolicy:
   enabled: true

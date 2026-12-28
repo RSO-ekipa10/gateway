@@ -320,6 +320,17 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "identityPodLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "identityPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
         }
       }
     },
@@ -337,7 +348,8 @@
         },
         "traefikAddress": {
           "type": "string",
-          "minLength": 1
+          "description": "Traefik's Service, without a port",
+          "pattern": "^[a-z0-9.-]+$"
         }
       }
     }

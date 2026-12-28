@@ -244,16 +244,21 @@ auth:
 # More annotations for the oauth2-proxy Pods, next to auth.podAnnotations: the key every chart has.
 podAnnotations: {}
 
-# Admits only Traefik to oauth2-proxy (and the smoke test Pod); needs a network policy engine in the cluster.
+# Admits only Traefik to oauth2-proxy (and the smoke test Pod), and lets oauth2-proxy out only to the identity provider and to
+# DNS; needs a network policy engine in the cluster.
 networkPolicy:
   enabled: false
+  # The identity Pods in services.namespace and the port of their container, for the signing keys.
+  identityPodLabels:
+    app.kubernetes.io/name: identity
+  identityPort: 8080
   traefikNamespaceLabels:
     kubernetes.io/metadata.name: gateway
   traefikPodLabels:
     app.kubernetes.io/name: traefik
 
-# The smoke test of every deploy: oauth2-proxy answers, refuses a request without a token, and Traefik answers on its
-# HTTP port (a redirect with TLS, 403 for /v1/internal without).
+# The smoke test of every deploy: oauth2-proxy answers and refuses a request without a token, and Traefik answers 403 for
+# /v1/internal and 401 for /v1/me, over HTTPS with TLS, and then redirects plain HTTP. The address is Traefik's Service.
 smokeTest:
   image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
-  traefikAddress: traefik.gateway.svc:80
+  traefikAddress: traefik.gateway.svc
