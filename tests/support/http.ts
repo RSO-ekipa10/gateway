@@ -21,9 +21,13 @@ export interface Call {
   path: string;
   token?: string;
   headers?: Record<string, string>;
+  /** JSON, sent with its length. */
+  body?: unknown;
   host?: string;
   /** Through the Traefik that sends traces. */
   traced?: boolean;
+  /** Through the Traefik whose markets and payments have a second, broken address. */
+  deadPod?: boolean;
   /** No pacing (below): for the tests that hit the rate limits on purpose. */
   unpaced?: boolean;
   /** How long to wait for the answer; 10 s unless a test waits for the gateway's own timeout. */
@@ -69,7 +73,9 @@ export async function send(call: Call): Promise<Reply> {
   if (!call.unpaced) await waitForSlot(call.path);
   const headers: Record<string, string> = { host: call.host ?? stack.host, ...call.headers };
   if (call.token !== undefined) headers["authorization"] = `Bearer ${call.token}`;
-  const { hostname, port } = new URL(call.traced ? stack.tracedUrl : stack.baseUrl);
+  const sent = call.body === undefined ? undefined : JSON.stringify(call.body);
+  if (sent !== undefined) Object.assign(headers, { "content-type": "application/json", "content-length": String(Buffer.byteLength(sent)) });
+  const { hostname, port } = new URL(call.traced ? stack.tracedUrl : call.deadPod ? stack.deadPodUrl : stack.baseUrl);
   return new Promise((resolve, reject) => {
     // Request options rather than a URL string: a URL would normalize the path before sending it.
     const req = request({ host: hostname, port: Number(port), path: call.path, method: call.method ?? "GET", headers, timeout: call.timeoutMs ?? 10_000 }, (res) => {
@@ -82,7 +88,7 @@ export async function send(call: Call): Promise<Reply> {
     });
     req.on("error", reject);
     req.on("timeout", () => req.destroy(new Error(`no answer in time: ${call.method ?? "GET"} ${call.path}`)));
-    req.end();
+    req.end(sent);
   });
 }
 

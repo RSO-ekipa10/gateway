@@ -63,6 +63,31 @@ services:
     security_opt: ["no-new-privileges:true"]
     depends_on: [traefik, tempo]
 
+  # The same Traefik after a machine died: tests/support/stack.ts gives markets a second address where nobody answers and
+  # payments one that takes the request and hangs up.
+  traefik-dead-pod:
+    image: traefik:v3.7.17@sha256:f4bb143d1135a579b630ed491e17ec50f6f7c9c6a30585ff3d385471d2a86f5a
+    container_name: gw-e2e-traefik-dead-pod
+    command: ["--configFile=/etc/traefik/traefik.yaml"]
+    ports: ["127.0.0.1::8000"]
+    volumes:
+      - ./traefik/traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - "${GATEWAY_E2E_TRAEFIK_DIR:?set by tests/support/stack.ts}/dead-pod.yaml:/etc/traefik/dynamic.yaml:ro"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [traefik, hangs-up]
+
+  # Takes a connection and closes it after a second without an answer.
+  hangs-up:
+    image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    container_name: gw-e2e-hangs-up
+    command: ["nc", "-ll", "-p", "8080", "-e", "sleep", "1"]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   # Takes the spans and gives them back through its API, from memory.
   tempo:
     image: grafana/tempo:2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4

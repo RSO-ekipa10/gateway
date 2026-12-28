@@ -24,7 +24,7 @@ entryPoints:
 # The forwarding timeouts of additionalArguments in helm/traefik-values.yaml.
 serversTransport:
   forwardingTimeouts:
-    dialTimeout: 5s
+    dialTimeout: 500ms
     responseHeaderTimeout: 30s
 
 providers:

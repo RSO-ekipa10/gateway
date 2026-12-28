@@ -98,6 +98,19 @@ describe("middlewares", () => {
   });
 });
 
+describe("a try at another Pod", () => {
+  it.each(variants.map(([name]) => name))("%s: comes last on every chain that ends at a service, and only for a failed connection", (variant) => {
+    const specs = new Map<string, Doc>(docsOf(variant).filter((doc) => doc["kind"] === "Middleware").map((doc) => [doc["metadata"]["name"], doc["spec"]]));
+    // "status" would repeat requests that a service has already seen.
+    expect(specs.get("gateway-retry")).toEqual({ retry: { attempts: 5 } });
+    for (const [name, spec] of specs) {
+      if (!spec["chain"]) continue;
+      const members: string[] = spec["chain"]["middlewares"].map((member: Doc) => member["name"]);
+      expect(members.indexOf("gateway-retry"), name).toBe(name === "gateway-deny" ? -1 : members.length - 1);
+    }
+  });
+});
+
 describe("RateLimit-Policy", () => {
   const seconds = (period: string): number => {
     const [, amount, unit] = /^(\d+)(ms|s|m)$/.exec(period) ?? [];
@@ -257,7 +270,7 @@ describe("Traefik and the backends", () => {
       const timeout = /^--serversTransport\.forwardingTimeouts\.(\w+)=(\S+)$/.exec(arg);
       if (timeout?.[1] && timeout[2]) chart[timeout[1]] = timeout[2];
     }
-    expect(chart).toEqual({ dialTimeout: "5s", responseHeaderTimeout: "30s" });
+    expect(chart).toEqual({ dialTimeout: "500ms", responseHeaderTimeout: "30s" });
     expect(readYaml("local/traefik/traefik.yaml")["serversTransport"]["forwardingTimeouts"]).toEqual(chart);
   });
 

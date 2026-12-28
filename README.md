@@ -133,23 +133,24 @@ hour in prod and refills every 10 s in the default values, so the local stack's 
 `policy-trading`, `policy-public` and `policy-tenant-create` (the response header `RateLimit-Policy` of each limit in
 the form of the IETF draft on rate-limit headers: `"api";q=50;w=1` is 50 requests per 1-second window; the burst has
 no field there), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
-`?allowed_groups=platform-admin`), and `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
-so it answers 403 to everyone).
+`?allowed_groups=platform-admin`), `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
+so it answers 403 to everyone), and `retry` (another try, five in all, for a request that could not connect to its Pod).
 
 Each class is one chain, in this order: `strip-identity` first on every chain, so no service ever gets an identity
 header from a client (the gateway sets none itself), nor a trace to go on with: a stranger could choose its id, or with
 its sampled flag that the services record nothing; then the response headers where the chain has them and the
 policy of the class's own limit, so the 401, 403 and 429 answers of the later entries carry them too. A chain names
-one policy only: a headers Middleware further out would overwrite the header of one further in.
+one policy only: a headers Middleware further out would overwrite the header of one further in. `retry` comes last, so a
+repeat counts once in the limits and has its token checked once.
 
 | Class | Chain |
 |---|---|
-| `public` | strip-identity, hsts, headers, policy-public, rl-public |
-| `static`, `web` | strip-identity, hsts, policy-public, rl-public |
-| `user` | strip-identity, hsts, headers, policy-api, rl-api, auth-user |
-| `trading` | strip-identity, hsts, headers, policy-trading, rl-trading, auth-user |
-| `platform-admin` | strip-identity, hsts, headers, policy-api, rl-api, auth-platform-admin |
-| `tenant-create` | strip-identity, hsts, headers, policy-tenant-create, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count) |
+| `public` | strip-identity, hsts, headers, policy-public, rl-public, retry |
+| `static`, `web` | strip-identity, hsts, policy-public, rl-public, retry |
+| `user` | strip-identity, hsts, headers, policy-api, rl-api, auth-user, retry |
+| `trading` | strip-identity, hsts, headers, policy-trading, rl-trading, auth-user, retry |
+| `platform-admin` | strip-identity, hsts, headers, policy-api, rl-api, auth-platform-admin, retry |
+| `tenant-create` | strip-identity, hsts, headers, policy-tenant-create, rl-api, auth-user, rl-tenant-create (after the token check, so only signed-in attempts count), retry |
 | `deny` | strip-identity, hsts, headers, deny-all |
 
 A rule attaches its chain as one `ExtensionRef` filter (`group: traefik.io`, `kind: Middleware`), which Traefik reads
@@ -333,6 +334,7 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 | `tests/e2e/blocked.test.ts` | `/v1/internal` (the admission of share links too), `/admin` and the master realm answer 403 to every caller; other spellings of them (`//`, `..`, `%2e`, `%69`, case, `;`) never reach a service; an encoded slash, backslash, null byte, semicolon, percent sign, question mark or hash in the path answers 400 |
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision; neither does a trace context |
 | `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header and the policy, the same flood on another API route does not, a flood of guessed share links is cut short as well, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again; every route class answers the `RateLimit-Policy` of its limit, the 401 too, and a blocked path none |
+| `tests/e2e/dead-pod.test.ts` | Through a third Traefik, whose markets and withdrawals have a second, broken address: a request that cannot connect is answered by the other Pod, `POST` too; of 32 at once at most 4 fail; one that a service has taken is not sent again |
 | `tests/e2e/tracing.test.ts` | Through a second Traefik with the chart's traces switched on, read back from a Tempo: one trace from the gateway to the service, the token check as before, no code, query, token, cookie or user agent in a span, and what a client's `traceparent` still does |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
 
@@ -379,7 +381,9 @@ certificate from Let's Encrypt. After every sync the smoke test runs there: oaut
 without a token, and plain HTTP gets the 301 to HTTPS. The cluster is off while nobody works on it, and then the address
 does not answer.
 
-- **Not tried there yet.** That the NetworkPolicy keeps every Pod but Traefik's away from oauth2-proxy.
+- **Tried there.** The NetworkPolicy keeps every Pod but Traefik's away from oauth2-proxy (28 December 2026). An update
+  of both with a rush of requests: none of 10,776 failed.
+- **Not tried there yet.** The repeat at another Pod while a machine is down (see the limits below).
 - **Required checks.** `main` takes pull requests only, and only with a green `pipeline / test`. `chart-rules / test` and
   `chart-rules / e2e` are not required, so look at them before merging; a red one still stops the release.
 - **The Secret.** `gateway-env` holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and
@@ -409,10 +413,15 @@ does not answer.
   address on AKS. Behind a proxy Traefik does not trust, the address is the proxy's. With two replicas a client can get
   up to twice a limit through, and `RateLimit-Policy` names the limit of one replica; for creating tenants, tenants
   keeps the exact limit itself.
-- Traefik gives up on a backend after 5 s without a connection and after 30 s without response headers
-  (`additionalArguments` in `traefik-values.yaml`) and answers 504. That is above every service's own budget for its
-  calls (about 3 s per attempt, a few attempts), so a slow dependency ends in the service's own 503 or 504 first. A
-  body that streams after the headers is not cut off.
+- After a machine dies, Kubernetes keeps its Pods in the list of addresses for up to a minute. Traefik then waits half a
+  second for a connection and tries again, five times in all, so the longest wait is 2.5 s. With one of two Pods dead,
+  about 3 of 100 requests still fail in that minute, since the load balancer takes turns over all requests and a repeat
+  can meet the dead Pod again; without the repeats it is every second one. A request that has already left is never sent
+  twice, for a service may have placed the order: one that dies with its Pod gets 502, or 504 after 30 s. The token check
+  has no such repeat.
+- Traefik gives up on a backend after 30 s without response headers (`additionalArguments` in `traefik-values.yaml`) and
+  answers 504. That is above every service's own budget for its calls (about 3 s per attempt, a few attempts), so a slow
+  dependency ends in the service's own 503 or 504 first. A body that streams after the headers is not cut off.
 - Cache rules for the web UI (`index.html` not cached, hashed files cached long) belong to the web UI, not here.
 - Gateway API v1.7.0 is out, but Traefik 3.7 documents v1.6.3, so the install stays on v1.6.3.
 - The prerequisites are cluster-wide or shared: the Gateway API CRDs and cert-manager belong to this repository's

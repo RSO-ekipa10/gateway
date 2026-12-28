@@ -24,6 +24,8 @@ export interface StackInfo {
   baseUrl: string;
   /** The same of the second Traefik, which sends traces. */
   tracedUrl: string;
+  /** The same of the third Traefik, whose markets and payments have a second, broken address. */
+  deadPodUrl: string;
   /** The API of the Tempo that takes them. */
   tempoUrl: string;
   /** The Host header every route matches. */
@@ -68,6 +70,15 @@ function writeTracedTraefik(): void {
   writeFileSync(join(TRAEFIK_DIR, "traefik.yaml"), stringify(config), { mode: 0o644 });
 }
 
+/** dynamic.yaml with a dead address beside markets (a documentation address, no host has it) and one that hangs up beside payments. */
+function writeDeadPods(): void {
+  const dynamic = readYaml("local/traefik/dynamic.yaml");
+  const add = (service: string, url: string) => dynamic["http"]["services"][service]["loadBalancer"]["servers"].push({ url });
+  add("markets", "http://192.0.2.1:8080");
+  add("payments", "http://hangs-up:8080");
+  writeFileSync(join(TRAEFIK_DIR, "dead-pod.yaml"), stringify(dynamic), { mode: 0o644 });
+}
+
 /** Writes the stub identity provider's key set and discovery document at the paths Keycloak serves them. */
 function writeIdentityProvider(jwks: unknown): void {
   rmSync(IDP_DIR, { recursive: true, force: true });
@@ -95,6 +106,7 @@ export function startStack(): StackInfo {
   writeIdentityProvider(jwks);
   writeSecrets();
   writeTracedTraefik();
+  writeDeadPods();
   const env = composeEnv();
   // A killed run may have left the project behind.
   compose(["down", "-v", "--remove-orphans"], env);
@@ -105,7 +117,14 @@ export function startStack(): StackInfo {
     if (!/^\d+$/.test(port)) throw new Error(`no published port for ${service}: "${port}"`);
     return `http://127.0.0.1:${port}`;
   };
-  return { baseUrl: published("traefik", "8000"), tracedUrl: published("traefik-traced", "8000"), tempoUrl: published("tempo", "3200"), host: "chance.example", privateKeyPem };
+  return {
+    baseUrl: published("traefik", "8000"),
+    tracedUrl: published("traefik-traced", "8000"),
+    deadPodUrl: published("traefik-dead-pod", "8000"),
+    tempoUrl: published("tempo", "3200"),
+    host: "chance.example",
+    privateKeyPem,
+  };
 }
 
 /** Keeps the containers' logs in .run/logs, removes the stack and whatever is left by name. */
