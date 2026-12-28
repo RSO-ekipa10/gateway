@@ -12,7 +12,7 @@ Gateway API, JWT checks by ForwardAuth).
 |---|---|---|
 | Traefik Proxy v3 | The proxy and the only pod with a public address. Reads Gateway API and Traefik CRDs; metrics on 9464 inside the cluster only | Official Traefik chart, values in [`helm/traefik-values.yaml`](helm/traefik-values.yaml); namespace `gateway` |
 | GatewayClass `traefik` | Created by the Traefik chart | Traefik chart |
-| Gateway API CRDs | v1.6.3, Standard channel: Gateway, HTTPRoute, ReferenceGrant and the other kinds, and the admission policy `safe-upgrades` | Release file of kubernetes-sigs/gateway-api, applied cluster-wide by the pipeline |
+| Gateway API CRDs | v1.6.3, Standard channel: Gateway, HTTPRoute, ReferenceGrant and the other kinds, and the admission policy `safe-upgrades` | The repository kubernetes-sigs/gateway-api at that tag, applied cluster-wide by Argo CD |
 | cert-manager | Issues the certificate (Let's Encrypt HTTP-01 through the Gateway) | Official chart, values in [`helm/cert-manager-values.yaml`](helm/cert-manager-values.yaml); namespace `cert-manager` |
 | Gateway | One Gateway, an `http` and an `https` listener, hostname from a value | [`helm/templates/gateway.yaml`](helm/templates/gateway.yaml) |
 | HTTPRoutes | One per service, path matches, one filter per rule: the Middleware chain of the rule's class | [`helm/templates/httproutes.yaml`](helm/templates/httproutes.yaml), the table in [`helm/values.yaml`](helm/values.yaml) |
@@ -211,9 +211,9 @@ the public IP of the Traefik Service before the first certificate can be issued.
 
 ## Versions
 
-Every image is pinned by tag and digest. The charts and the CRD bundle the pipeline installs are pinned by version and
-by the sha256 of the downloaded file (`.github/workflows/ci-cd.yml`), so a release file that moved or a chart version
-published again stops the run.
+Every image is pinned by tag and digest. The charts and the CRD bundle are pinned by version, and for the pipeline by the
+sha256 of the downloaded file too (`.github/workflows/ci-cd.yml`), so a release file that moved or a chart version
+published again stops its run. Argo CD, which installs them, looks at the version of a chart and at the commit of the CRDs.
 
 | Part | Version |
 |---|---|
@@ -230,7 +230,7 @@ published again stops the run.
 | Helm | v4.3.1, locally and in the pipeline |
 | kubeconform | v0.8.0 (in the pipeline its image `ghcr.io/yannh/kubeconform`, pinned by digest), Kubernetes schemas 1.35.0, the CRD schemas of github.com/datreeio/CRDs-catalog at commit `89c736bd` |
 | actionlint | 1.7.12, image pinned by digest |
-| Pipeline actions | pinned by commit SHA (checkout v7.0.1, setup-node v7.1.0, setup-helm v5.0.1, upload-artifact v7.0.2), the SHAs of the organization's `service-ci-cd.yml` |
+| Pipeline actions | pinned by commit SHA, with the version beside it; Dependabot moves both |
 
 Sizes: two replicas each in prod (Traefik in `traefik-values.yaml`, oauth2-proxy in `values-prod.yaml`; one
 oauth2-proxy replica by default, at most two by the schema); per Pod, Traefik requests 50m and 64Mi, limit 128Mi, and

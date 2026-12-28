@@ -227,8 +227,8 @@ auth:
   roles:
     platformAdmin: platform-admin
   # Secret with OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET, mounted read-only as one file per key at
-  # /run/secrets/app (never as environment variables). The pipeline creates it from the organization secret
-  # GATEWAY_ENV; the chart never holds the values.
+  # /run/secrets/app (never as environment variables). The workflow "cluster" of the repository deployments
+  # makes it from the organization secret GATEWAY_ENV; the chart never holds the values.
   existingSecret: gateway-env
   # Further non-secret OAUTH2_PROXY_* settings (string values); they override the chart's own settings.
   extraEnv: {}
