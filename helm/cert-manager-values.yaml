@@ -1,6 +1,6 @@
 # Values of the official cert-manager chart (oci://quay.io/jetstack/charts/cert-manager, v1.21.3, which runs
-# cert-manager v1.21.3): its own Helm release "cert-manager" in the namespace "cert-manager". The pipeline installs it
-# after the Gateway API CRDs and before Traefik and this chart (.github/workflows/ci-cd.yml, prerequisite-charts).
+# cert-manager v1.21.3): its own Helm release "cert-manager" in the namespace "cert-manager". Argo CD installs it
+# (repository deployments); the pipeline here only checks it (.github/workflows/ci-cd.yml, prerequisite-charts).
 # Whatever is not set here keeps the chart's default.
 
 # The CRDs (Certificate, Issuer, ...) are templates of the release, so a chart upgrade upgrades them as well; keep (the
