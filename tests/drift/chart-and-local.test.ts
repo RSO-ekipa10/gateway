@@ -93,7 +93,7 @@ describe("middlewares", () => {
     const specs = new Map<string, Doc>(docsOf(variant).filter((doc) => doc["kind"] === "Middleware").map((doc) => [doc["metadata"]["name"], doc["spec"]]));
     expect(specs.get("gateway-hsts")).toEqual({ headers: { stsSeconds: 15552000 } });
     const chains = [...specs].filter(([, spec]) => spec["chain"]);
-    expect(chains).toHaveLength(8);
+    expect(chains).toHaveLength(9);
     for (const [name, spec] of chains) expect(spec["chain"]["middlewares"][1]["name"], name).toBe("gateway-hsts");
   });
 });
@@ -157,7 +157,7 @@ describe("identity headers and the trace context a client sends", () => {
     expect(strip?.["spec"]["headers"]["customRequestHeaders"]).toEqual(Object.fromEntries([...IDENTITY_HEADERS, ...TRACE_HEADERS].map((name) => [name, ""])));
     const chains = middlewares.filter((doc) => doc["spec"]["chain"]);
     expect(chains.map((doc) => doc["metadata"]["name"]).sort()).toEqual(
-      ["deny", "platform-admin", "public", "static", "tenant-create", "trading", "user", "web"].map((cls) => `gateway-${cls}`),
+      ["deny", "platform-admin", "public", "sign-up", "static", "tenant-create", "trading", "user", "web"].map((cls) => `gateway-${cls}`),
     );
     for (const chain of chains) expect(chain["spec"]["chain"]["middlewares"][0]["name"], chain["metadata"]["name"]).toBe("gateway-strip-identity");
   });

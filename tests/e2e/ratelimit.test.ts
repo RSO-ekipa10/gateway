@@ -7,7 +7,7 @@ import type { RouteClass } from "../support/table.js";
 
 // RateLimit per client address (helm/values.yaml, "rateLimit"): trading 10 a second with a burst of 20 (requirement
 // 23), the other API routes 50 a second with a burst of 100, creating a tenant 5 every 10 s with a burst of 5 (5 an hour
-// in prod). Each test starts after a pause, so every bucket is full again.
+// in prod), what sends a mail 5 every 10 s with a burst of 10 (3 an hour with a burst of 20 in prod). Each test starts after a pause, so every bucket is full again.
 const FLOOD = 100;
 
 // What each class announces in RateLimit-Policy with the default values: its own limit, quota q per w seconds.
@@ -15,6 +15,7 @@ const POLICY: Record<RouteClass, string> = {
   public: '"public";q=20;w=1',
   static: '"public";q=20;w=1',
   web: '"public";q=20;w=1',
+  "sign-up": '"sign-up";q=5;w=10',
   user: '"api";q=50;w=1',
   "platform-admin": '"api";q=50;w=1',
   trading: '"trading";q=10;w=1',
@@ -91,6 +92,40 @@ describe("rate limits", () => {
     }
     // Its own bucket: the other tenants routes are not limited by it.
     expect((await send({ method: "GET", path: "/v1/me", token, unpaced: true })).status).toBe(200);
+  });
+
+  it("let no script use up the day's mails: each form that sends one is cut short, and signing in goes on", async () => {
+    for (const [method, path] of [
+      ["POST", "registration"],
+      ["POST", "registration/"],
+      ["GET", "required-action"],
+      ["POST", "reset-credentials"],
+    ] as const) {
+      const replies = await Promise.all(
+        Array.from({ length: 60 }, (_, n) => send({ method, path: `/realms/chance/login-actions/${path}?session_code=${n}`, unpaced: true })),
+      );
+      const served = replies.filter((reply) => reply.status === 200 && reply.backend === "identity");
+      expect(served.length, path).toBeGreaterThanOrEqual(8);
+      // More than the burst of 10: requests that arrive together as the first ones may each find a new count.
+      expect(served.length, path).toBeLessThanOrEqual(35);
+      expect(replies.filter((reply) => reply.status === 429)).toHaveLength(60 - served.length);
+      await sleep(3000);
+    }
+    const signingIn = await Promise.all(Array.from({ length: 30 }, () => send({ method: "POST", path: "/realms/chance/login-actions/authenticate", unpaced: true })));
+    expect(signingIn.every((reply) => reply.status === 200)).toBe(true);
+  }, 30_000);
+
+  it("know no other spelling of these forms", async () => {
+    for (const path of ["login-actions;x=1/registration", "login-actions/registration;x=1", "login-actions/;/required-action"]) {
+      const reply = await send({ method: "POST", path: `/realms/chance/${path}` });
+      expect(reply.status, path).toBe(403);
+      expect(reply.backend, path).toBeNull();
+    }
+    for (const path of ["login-actions//registration", "./login-actions/registration", "login-actions/%72egistration"]) {
+      const reply = await send({ method: "POST", path: `/realms/chance/${path}` });
+      // Cleaned before the routes are asked, or not this service at all.
+      if (reply.backend === "identity") expect(reply.headers["ratelimit-policy"], path).toBe(POLICY["sign-up"]);
+    }
   });
 
   it("fill up again: after a pause trading answers", async () => {

@@ -1,7 +1,7 @@
 import type { TokenSpec } from "./tokens.js";
 
 /** The route classes of helm/values.yaml: what a request needs to get through the gateway. */
-export type RouteClass = "public" | "static" | "web" | "user" | "trading" | "platform-admin" | "tenant-create";
+export type RouteClass = "public" | "static" | "web" | "sign-up" | "user" | "trading" | "platform-admin" | "tenant-create";
 
 export interface RouteCase {
   label: string;
@@ -82,6 +82,11 @@ export const routeCases: RouteCase[] = [
   { label: "pay on it", method: "POST", path: "/checkout/cs_4f9a2c7e1b/pay", cls: "public", backend: "payment-provider" },
   { label: "the login page", method: "GET", path: "/realms/chance/protocol/openid-connect/auth", cls: "public", backend: "identity" },
   { label: "the realm's discovery", method: "GET", path: "/realms/chance/.well-known/openid-configuration", cls: "public", backend: "identity" },
+  { label: "the sign-up form", method: "GET", path: "/realms/chance/login-actions/registration", cls: "public", backend: "identity" },
+  { label: "signing up", method: "POST", path: "/realms/chance/login-actions/registration", cls: "sign-up", backend: "identity" },
+  { label: "the page that asks to confirm the address", method: "GET", path: "/realms/chance/login-actions/required-action", cls: "sign-up", backend: "identity" },
+  { label: "a forgotten password", method: "POST", path: "/realms/chance/login-actions/reset-credentials", cls: "sign-up", backend: "identity" },
+  { label: "signing in", method: "POST", path: "/realms/chance/login-actions/authenticate", cls: "public", backend: "identity" },
   { label: "a login page style", method: "GET", path: "/resources/v1/login/keycloak/css/login.css", cls: "static", backend: "identity" },
   { label: "the web UI", method: "GET", path: "/", cls: "web", backend: "web" },
   { label: "a web UI file", method: "GET", path: "/assets/index.js", cls: "web", backend: "web" },
@@ -94,6 +99,6 @@ export function tokenSpecFor(cls: RouteClass): TokenSpec | undefined {
   return undefined;
 }
 
-const PUBLIC_CLASSES: RouteClass[] = ["public", "static", "web"];
+const PUBLIC_CLASSES: RouteClass[] = ["public", "static", "web", "sign-up"];
 export const publicCases = routeCases.filter((c) => PUBLIC_CLASSES.includes(c.cls));
 export const protectedCases = routeCases.filter((c) => !PUBLIC_CLASSES.includes(c.cls));

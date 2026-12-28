@@ -149,7 +149,8 @@
         "api",
         "trading",
         "public",
-        "tenant-create"
+        "tenant-create",
+        "sign-up"
       ],
       "properties": {
         "api": {
@@ -162,6 +163,9 @@
           "$ref": "#/definitions/limit"
         },
         "tenant-create": {
+          "$ref": "#/definitions/limit"
+        },
+        "sign-up": {
           "$ref": "#/definitions/limit"
         }
       }
@@ -395,6 +399,7 @@
                   "trading",
                   "platform-admin",
                   "tenant-create",
+                  "sign-up",
                   "deny"
                 ]
               },
