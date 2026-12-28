@@ -78,7 +78,7 @@ then names the trace of each request. Before that, two things have to be weighed
   picture (`traefik_*` has the times), or put a proxy in front that deletes the header. `tests/e2e/tracing.test.ts` holds
   what Traefik does now, so an update that changes it shows.
 - **Not everything can be taken out of the spans.** Traefik adds the path, the names of the query's parameters, the client's
-  address and its user agent by itself. An invite code or a payment page's id stands in a path, so every value ends after
+  address and its user agent by itself. A payment page's id stands in a path, so every value ends after
   7 characters (`OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`): `/v1/inv`, `203.0.1`. What stays: the whole address of a client
   that asks for a blocked path, in the span's error message, and Traefik's own command line, which holds no secret. No
   header is recorded.
@@ -421,7 +421,10 @@ does not answer.
   up to twice a limit through, and `RateLimit-Policy` names the limit of one replica; for creating tenants, tenants
   keeps the exact limit itself. Traefik also forgets an address that was quiet for the time of one refill (20 minutes for
   `sign-up` in prod), and requests that arrive together as its first ones may each find a new count.
-- The limit of `sign-up` keeps one address from using up the day's mails in a minute; it would now need hours. A sign-up
+- The limit of `sign-up` keeps one address from using up the day's mails in a minute. On a quiet day it would need hours. But
+  Traefik sets up its limits anew, with the whole burst, whenever its configuration changes, and every Pod of a routed service
+  that comes or goes is such a change: a release, a restart, the autoscaling. If that is not enough, the counts have to live
+  outside Traefik (its RateLimit can keep them in Redis). The creation of tenants is not hurt, tenants counts by itself. A sign-up
   counts once at each of its two forms, so in prod 20 people behind one address can sign up at once (up to 40 with two
   replicas), and the next ones wait. Many addresses at once still get the mails. Against them only a captcha helps, which
   the sign-up form of `identity` is prepared for.
