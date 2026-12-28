@@ -113,7 +113,7 @@ one wins (an exact path, then the longer prefix or expression, then a match with
 | `/v1/audit/...` | any | audit | `user` | any valid token (audit checks `tenant-admin`) |
 | `/checkout/...` | any | payment-provider | `public` | the mock provider's payment pages |
 | `/realms/chance/login-actions/registration`, `.../reset-credentials` | `POST` | identity | `sign-up` | signing up and a forgotten password: no token, under the rate limit `rl-sign-up`, since each may send a mail |
-| `/realms/chance/login-actions/required-action` | any | identity | `sign-up` | the page that asks to confirm the mail address, which sends the mail |
+| `/realms/chance/login-actions/required-action` with `?execution=VERIFY_EMAIL` | any | identity | `sign-up` | the page that asks to confirm the mail address, which sends the mail; choosing the password, at the same path, is `public` |
 | `/realms/chance/...` | any | identity | `public` | login, registration and token endpoints for browsers |
 | `/resources/...` | any | identity | `static` | the login pages' static files |
 | `/v1/internal/...`, `/admin/...`, `/realms/master/...`, and a path below `/realms/chance` with a semicolon | any | (none) | `deny` | nobody: always 403 |
@@ -420,8 +420,10 @@ does not answer.
   up to twice a limit through, and `RateLimit-Policy` names the limit of one replica; for creating tenants, tenants
   keeps the exact limit itself. Traefik also forgets an address that was quiet for the time of one refill (20 minutes for
   `sign-up` in prod), and requests that arrive together as its first ones may each find a new count.
-- The limit of `sign-up` keeps one address from using up the day's mails in a minute; it would now need hours. Many
-  addresses at once still can. Against them only a captcha helps, which the sign-up form of `identity` is prepared for.
+- The limit of `sign-up` keeps one address from using up the day's mails in a minute; it would now need hours. A sign-up
+  counts once at each of its two forms, so in prod 20 people behind one address can sign up at once (up to 40 with two
+  replicas), and the next ones wait. Many addresses at once still get the mails. Against them only a captcha helps, which
+  the sign-up form of `identity` is prepared for.
 - After a machine dies, Kubernetes keeps its Pods in the list of addresses for up to a minute. Traefik then waits half a
   second for a connection and tries again, five times in all, so the longest wait is 2.5 s. With one of two Pods dead,
   about 3 of 100 requests still fail in that minute, since the load balancer takes turns over all requests and a repeat

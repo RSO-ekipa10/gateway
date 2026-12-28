@@ -9,7 +9,7 @@ tls:
       server: https://acme-v02.api.letsencrypt.org/directory
 
 # Per client address and per Traefik replica (the defaults refill every 10 s for the local stack's tests). Creating tenants: 5
-# an hour. Sign-up: a burst of 20, since a lecture room is one address, and then slowly, since every request may be a mail.
+# an hour. Sign-up: a burst of 20, since people of one office share an address, and then slowly, since every request may be a mail.
 rateLimit:
   tenant-create: { average: 5, period: 60m, burst: 5 }
   sign-up: { average: 3, period: 60m, burst: 20 }

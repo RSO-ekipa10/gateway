@@ -71,6 +71,10 @@ export function chartRouters(docs: Doc[]): Router[] {
           parts.push(`Method("${method}")`);
           priority += 1000;
         }
+        for (const { name, value } of (match["queryParams"] ?? []) as Doc[]) {
+          parts.push(`Query("${name}","${value}")`);
+          priority += 10;
+        }
         routers.push({
           rule: parts.join(" && "),
           priority: priority + host.length + (rules.length - index),
