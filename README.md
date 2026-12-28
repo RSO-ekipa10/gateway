@@ -22,7 +22,7 @@ Gateway API, JWT checks by ForwardAuth).
 | ReferenceGrant | Lets the routes in `gateway` name Services of the services' namespace, each by name | [`helm/templates/referencegrant.yaml`](helm/templates/referencegrant.yaml) |
 | NetworkPolicy | On in the prod values: admits only Traefik to oauth2-proxy, which itself reaches only the identity provider and DNS | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
 | PodDisruptionBudgets | `minAvailable: 1` for oauth2-proxy when it runs more than one replica (prod), and for Traefik | [`helm/templates/pdb.yaml`](helm/templates/pdb.yaml); `podDisruptionBudget` in [`helm/traefik-values.yaml`](helm/traefik-values.yaml) |
-| Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers over HTTPS with its routes and their checks | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
+| Smoke test | `helm test`: oauth2-proxy answers, refuses a request without a token and reaches the keys of the identity provider; Traefik answers over HTTPS with its routes and their checks | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
 
 ```
 browser / provider
