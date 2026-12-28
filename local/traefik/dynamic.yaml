@@ -142,7 +142,25 @@ http:
       middlewares: [gateway-public]
       service: payment-provider
 
-    # identity: only what a browser needs for the login and registration pages.
+    # identity: only what a browser needs for the login and registration pages. What sends a mail has a limit of its own.
+    identity-sign-up-registration:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/realms/chance/login-actions/registration") || PathPrefix("/realms/chance/login-actions/registration/")) && Method("POST")'
+      priority: 15117
+      middlewares: [gateway-sign-up]
+      service: identity
+    identity-sign-up-required-action:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/realms/chance/login-actions/required-action") || PathPrefix("/realms/chance/login-actions/required-action/"))'
+      priority: 14417
+      middlewares: [gateway-sign-up]
+      service: identity
+    identity-sign-up-reset-credentials:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/realms/chance/login-actions/reset-credentials") || PathPrefix("/realms/chance/login-actions/reset-credentials/")) && Method("POST")'
+      priority: 15617
+      middlewares: [gateway-sign-up]
+      service: identity
     identity-public-realm:
       entryPoints: [web]
       rule: 'Host("chance.example") && (Path("/realms/chance") || PathPrefix("/realms/chance/"))'
@@ -174,6 +192,13 @@ http:
       entryPoints: [web]
       rule: 'Host("chance.example") && (Path("/realms/master") || PathPrefix("/realms/master/"))'
       priority: 11415
+      middlewares: [gateway-deny]
+      service: gateway-oauth2-proxy
+
+    blocked-deny-semicolon:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && PathRegexp("^/realms/chance/.*;.*$")'
+      priority: 12215
       middlewares: [gateway-deny]
       service: gateway-oauth2-proxy
 
@@ -220,6 +245,8 @@ http:
       rateLimit: { average: 20, period: 1s, burst: 60 }
     gateway-rl-tenant-create:
       rateLimit: { average: 5, period: 10s, burst: 5 }
+    gateway-rl-sign-up:
+      rateLimit: { average: 5, period: 10s, burst: 10 }
     # Each limit announced in the IETF draft's form: name, quota q per window w in seconds.
     gateway-policy-api:
       headers:
@@ -237,6 +264,10 @@ http:
       headers:
         customResponseHeaders:
           RateLimit-Policy: '"tenant-create";q=5;w=10'
+    gateway-policy-sign-up:
+      headers:
+        customResponseHeaders:
+          RateLimit-Policy: '"sign-up";q=5;w=10'
     gateway-auth-user:
       forwardAuth:
         address: http://gateway-oauth2-proxy:4180/oauth2/auth
@@ -267,6 +298,9 @@ http:
     gateway-web:
       chain:
         middlewares: [gateway-strip-identity, gateway-hsts, gateway-policy-public, gateway-rl-public, gateway-retry]
+    gateway-sign-up:
+      chain:
+        middlewares: [gateway-strip-identity, gateway-hsts, gateway-headers, gateway-policy-sign-up, gateway-rl-sign-up, gateway-retry]
     gateway-user:
       chain:
         middlewares: [gateway-strip-identity, gateway-hsts, gateway-headers, gateway-policy-api, gateway-rl-api, gateway-auth-user, gateway-retry]

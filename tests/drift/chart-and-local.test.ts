@@ -93,7 +93,7 @@ describe("middlewares", () => {
     const specs = new Map<string, Doc>(docsOf(variant).filter((doc) => doc["kind"] === "Middleware").map((doc) => [doc["metadata"]["name"], doc["spec"]]));
     expect(specs.get("gateway-hsts")).toEqual({ headers: { stsSeconds: 15552000 } });
     const chains = [...specs].filter(([, spec]) => spec["chain"]);
-    expect(chains).toHaveLength(8);
+    expect(chains).toHaveLength(9);
     for (const [name, spec] of chains) expect(spec["chain"]["middlewares"][1]["name"], name).toBe("gateway-hsts");
   });
 });
@@ -157,7 +157,7 @@ describe("identity headers and the trace context a client sends", () => {
     expect(strip?.["spec"]["headers"]["customRequestHeaders"]).toEqual(Object.fromEntries([...IDENTITY_HEADERS, ...TRACE_HEADERS].map((name) => [name, ""])));
     const chains = middlewares.filter((doc) => doc["spec"]["chain"]);
     expect(chains.map((doc) => doc["metadata"]["name"]).sort()).toEqual(
-      ["deny", "platform-admin", "public", "static", "tenant-create", "trading", "user", "web"].map((cls) => `gateway-${cls}`),
+      ["deny", "platform-admin", "public", "sign-up", "static", "tenant-create", "trading", "user", "web"].map((cls) => `gateway-${cls}`),
     );
     for (const chain of chains) expect(chain["spec"]["chain"]["middlewares"][0]["name"], chain["metadata"]["name"]).toBe("gateway-strip-identity");
   });
@@ -227,6 +227,40 @@ describe("oauth2-proxy", () => {
     expect(annotations["checksum/config"]).toMatch(/^[0-9a-f]{16}$/);
     expect(annotations["checksum/app-env"]).toBe("7e3d91c0");
     expect(annotations["team"]).toBe("chance");
+  });
+});
+
+describe("the NetworkPolicy of oauth2-proxy", () => {
+  it("lets it out to the host and port of its keys, and to DNS", () => {
+    const docs = docsOf("values-prod.yaml");
+    const policy = docs.find((doc) => doc["kind"] === "NetworkPolicy")?.["spec"];
+    const settings: Record<string, string> = docs.find((doc) => doc["kind"] === "ConfigMap" && doc["metadata"]["name"] === "gateway-oauth2-proxy")?.["data"];
+    expect(policy["policyTypes"]).toEqual(["Ingress", "Egress"]);
+    const [identity, dns] = policy["egress"] as Doc[];
+    const [to] = identity?.["to"] as Doc[];
+    const host = `${to?.["podSelector"]["matchLabels"]["app.kubernetes.io/name"]}.${to?.["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]}.svc:${identity?.["ports"][0]["port"]}`;
+    for (const key of ["OAUTH2_PROXY_OIDC_JWKS_URL", "OAUTH2_PROXY_REDEEM_URL"]) expect(new URL(settings[key] ?? "").host, key).toBe(host);
+    expect((dns?.["ports"] as Doc[]).map((port) => `${port["protocol"]} ${port["port"]}`)).toEqual(["UDP 53", "TCP 53"]);
+    expect(policy["egress"]).toHaveLength(2);
+  });
+});
+
+describe("the smoke test", () => {
+  const script = (args: string[]): string =>
+    render(args).find((doc) => doc["kind"] === "Pod")?.["spec"]["containers"][0]["command"][2] ?? "";
+
+  it("asks through HTTPS when TLS is on, for a closed route and one that needs a token", () => {
+    const prod = script(["-f", "helm/values-prod.yaml"]);
+    expect(prod).toContain("expect 301 'http://traefik.gateway.svc:80/'");
+    expect(prod).toContain("expect 403 'https://traefik.gateway.svc/v1/internal'");
+    expect(prod).toContain("expect 401 'https://traefik.gateway.svc/v1/me'");
+  });
+
+  it("asks through plain HTTP without TLS", () => {
+    const plain = script(["--set", "tls.enabled=false"]);
+    expect(plain).not.toContain("301");
+    expect(plain).toContain("expect 403 'http://traefik.gateway.svc/v1/internal'");
+    expect(plain).toContain("expect 401 'http://traefik.gateway.svc/v1/me'");
   });
 });
 

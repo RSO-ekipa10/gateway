@@ -67,6 +67,7 @@ backends:
 #   user            any valid token
 #   trading         any valid token, under the stricter rate limit (requirement 23)
 #   platform-admin  a valid token that carries the realm role platform-admin
+#   sign-up         no token; the rate limit for whatever sends a mail to an address that anybody may type in
 #   deny            403 for everybody
 # No class checks a tenant role (token contract v2, ADR-059): that role is a group of the token's one organization
 # ("organization.<alias>.groups"), a claim path with the alias in it, which oauth2-proxy cannot follow. The gateway
@@ -152,6 +153,14 @@ routes:
   identity:
     backend: identity
     rules:
+      # The three forms that make Keycloak send a mail: signing up, the page that asks to confirm the address, and the
+      # forgotten password. The mail account may send 500 a day. A script could use them up in a minute, and then nobody
+      # could sign up. A GET of the first and the last only shows the form.
+      - class: sign-up
+        matches:
+          - { path: /realms/chance/login-actions/registration, method: POST }
+          - { path: /realms/chance/login-actions/required-action }
+          - { path: /realms/chance/login-actions/reset-credentials, method: POST }
       # What a browser needs for the login and registration pages of the realm chance.
       - class: public
         matches:
@@ -168,6 +177,9 @@ routes:
           - { path: /v1/internal }
           - { path: /admin }
           - { path: /realms/master }
+          # No page of Keycloak has a semicolon in its path. It may ignore what follows one, so "/login-actions;x/..." would
+          # be a way past the limit of sign-up.
+          - { path: "^/realms/chance/.*;.*$", type: RegularExpression }
   web:
     backend: web
     rules:
@@ -179,13 +191,15 @@ routes:
 # counts on its own. Trading has the stricter limit (requirement 23). tenant-create counts only signed-in creations
 # (it comes after the token check), so a script cannot create tenants in a loop; values-prod.yaml makes it 5 an hour.
 # The short period here lets the local stack's tests see it refill. One address can be a whole NAT, so tenants keeps
-# exact limits of its own. Each limit is announced in the response header RateLimit-Policy, whose window w counts
+# exact limits of its own. Traefik forgets an address that was quiet for one refill, so the whole burst is there again: the
+# sign-up of values-prod.yaml, 3 an hour with a burst of 20, lets at most 20 through in 20 minutes. Each limit is announced in the response header RateLimit-Policy, whose window w counts
 # whole seconds, so a period in ms must be a multiple of 1000.
 rateLimit:
   api: { average: 50, period: 1s, burst: 100 }
   trading: { average: 10, period: 1s, burst: 20 }
   public: { average: 20, period: 1s, burst: 60 }
   tenant-create: { average: 5, period: 10s, burst: 5 }
+  sign-up: { average: 5, period: 10s, burst: 10 }
 
 # oauth2-proxy, the target of the ForwardAuth middlewares. It validates the bearer JWT (signature, issuer, audience,
 # expiry) against the identity provider's keys and compares the realm roles with the roles of the route class.
@@ -230,16 +244,21 @@ auth:
 # More annotations for the oauth2-proxy Pods, next to auth.podAnnotations: the key every chart has.
 podAnnotations: {}
 
-# Admits only Traefik to oauth2-proxy (and the smoke test Pod); needs a network policy engine in the cluster.
+# Admits only Traefik to oauth2-proxy (and the smoke test Pod), and lets oauth2-proxy out only to the identity provider and to
+# DNS; needs a network policy engine in the cluster.
 networkPolicy:
   enabled: false
+  # The identity Pods in services.namespace and the port of their container, for the signing keys.
+  identityPodLabels:
+    app.kubernetes.io/name: identity
+  identityPort: 8080
   traefikNamespaceLabels:
     kubernetes.io/metadata.name: gateway
   traefikPodLabels:
     app.kubernetes.io/name: traefik
 
-# The smoke test of every deploy: oauth2-proxy answers, refuses a request without a token, and Traefik answers on its
-# HTTP port (a redirect with TLS, 403 for /v1/internal without).
+# The smoke test of every deploy: oauth2-proxy answers and refuses a request without a token, and Traefik answers 403 for
+# /v1/internal and 401 for /v1/me, over HTTPS with TLS, and then redirects plain HTTP. The address is Traefik's Service.
 smokeTest:
   image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
-  traefikAddress: traefik.gateway.svc:80
+  traefikAddress: traefik.gateway.svc

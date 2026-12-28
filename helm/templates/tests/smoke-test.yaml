@@ -1,7 +1,9 @@
-# Runs after every deploy. Three checks, each of which fails the Pod:
+# Runs after every deploy. Each check fails the Pod:
 #   1. oauth2-proxy answers its ping through its Service;
 #   2. it refuses a request without a token with 401;
-#   3. Traefik answers on its HTTP port: a redirect (301) when TLS is on, 403 for /v1/internal when it is off.
+#   3. with TLS, Traefik sends plain HTTP on to HTTPS (301);
+#   4. Traefik has the routes and their Middlewares: 403 for /v1/internal and 401 for /v1/me without a token, over HTTPS when
+#      TLS is on. No service has to run for these two.
 # When it fails, the version is taken back.
 apiVersion: v1
 kind: Pod
@@ -42,7 +44,22 @@ spec:
           done
           wget -q -T 5 -O /dev/null "$AUTH{{ .Values.auth.probes.path }}"
           [ "$(status "$AUTH/oauth2/auth")" = 401 ]
-          [ "$(status --header 'Host: {{ .Values.hostname }}' 'http://{{ .Values.smokeTest.traefikAddress }}/v1/internal')" = {{ ternary "301" "403" .Values.tls.enabled }} ]
+          expect() { # <status> <address>, several tries: Traefik may still be reading the routes of this version
+            for attempt in 1 2 3 4 5; do
+              got=$(status --header 'Host: {{ .Values.hostname }}' "$2")
+              if [ "$got" = "$1" ]; then return; fi
+              sleep 2
+            done
+            echo "$2 answers ${got:-nothing} and not $1"
+            exit 1
+          }
+          {{- if .Values.tls.enabled }}
+          expect 301 'http://{{ .Values.smokeTest.traefikAddress }}:80/'
+          {{- end }}
+          {{- $gateway := printf "%s://%s" (ternary "https" "http" .Values.tls.enabled) .Values.smokeTest.traefikAddress }}
+          # wget checks no certificate; the workflows of the repository deployments ask from outside and do.
+          expect 403 '{{ $gateway }}/v1/internal'
+          expect 401 '{{ $gateway }}/v1/me'
       resources:
         requests:
           cpu: 10m

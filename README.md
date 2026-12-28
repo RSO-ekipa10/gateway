@@ -20,9 +20,9 @@ Gateway API, JWT checks by ForwardAuth).
 | oauth2-proxy | Target of the ForwardAuth middlewares: validates the bearer JWT and the role | [`helm/templates/oauth2-proxy.yaml`](helm/templates/oauth2-proxy.yaml) |
 | TLS objects | cert-manager Issuer (Let's Encrypt HTTP-01 through the Gateway, or self-signed) and Certificate | [`helm/templates/certificate.yaml`](helm/templates/certificate.yaml) |
 | ReferenceGrant | Lets the routes in `gateway` name Services of the services' namespace, each by name | [`helm/templates/referencegrant.yaml`](helm/templates/referencegrant.yaml) |
-| NetworkPolicy | On in the prod values: admits only Traefik to oauth2-proxy | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
+| NetworkPolicy | On in the prod values: admits only Traefik to oauth2-proxy, which itself reaches only the identity provider and DNS | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
 | PodDisruptionBudgets | `minAvailable: 1` for oauth2-proxy when it runs more than one replica (prod), and for Traefik | [`helm/templates/pdb.yaml`](helm/templates/pdb.yaml); `podDisruptionBudget` in [`helm/traefik-values.yaml`](helm/traefik-values.yaml) |
-| Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
+| Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers over HTTPS with its routes and their checks | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
 
 ```
 browser / provider
@@ -112,9 +112,11 @@ one wins (an exact path, then the longer prefix or expression, then a match with
 | `/v1/webhooks/...` (any other) | any | payments | `user` | any valid token |
 | `/v1/audit/...` | any | audit | `user` | any valid token (audit checks `tenant-admin`) |
 | `/checkout/...` | any | payment-provider | `public` | the mock provider's payment pages |
+| `/realms/chance/login-actions/registration`, `.../reset-credentials` | `POST` | identity | `sign-up` | signing up and a forgotten password: no token, under the rate limit `rl-sign-up`, since each may send a mail |
+| `/realms/chance/login-actions/required-action` | any | identity | `sign-up` | the page that asks to confirm the mail address, which sends the mail |
 | `/realms/chance/...` | any | identity | `public` | login, registration and token endpoints for browsers |
 | `/resources/...` | any | identity | `static` | the login pages' static files |
-| `/v1/internal/...`, `/admin/...`, `/realms/master/...` | any | (none) | `deny` | nobody: always 403 |
+| `/v1/internal/...`, `/admin/...`, `/realms/master/...`, and a path below `/realms/chance` with a semicolon | any | (none) | `deny` | nobody: always 403 |
 | `/` (anything else) | any | web | `web` | the web UI, public |
 
 Never routed: the Keycloak admin console and the master realm, oauth2-proxy's own `/oauth2/...`, the trading Service's
@@ -127,10 +129,11 @@ Building blocks: `strip-identity` (deletes the request headers that name a calle
 `X-Forwarded-` followed by `User`, `Email`, `Groups`, `Preferred-Username` or `Access-Token`, and the trace context,
 `traceparent`, `tracestate` and `baggage`; a headers Middleware deletes a request header it sets to an empty value), `hsts` (`Strict-Transport-Security` for half a year, sent over
 HTTPS only: after its first visit a browser never tries plain HTTP again), `headers` (`Cache-Control: private, no-store`, so no browser or
-shared cache keeps an API answer), `rl-api`, `rl-trading`, `rl-public` and `rl-tenant-create` (Traefik RateLimit per
+shared cache keeps an API answer), `rl-api`, `rl-trading`, `rl-public`, `rl-tenant-create` and `rl-sign-up` (Traefik RateLimit per
 client address, one per entry of `rateLimit`; trading's is the stricter one, requirement 23; creating tenants is 5 an
-hour in prod and refills every 10 s in the default values, so the local stack's tests can see it), `policy-api`,
-`policy-trading`, `policy-public` and `policy-tenant-create` (the response header `RateLimit-Policy` of each limit in
+hour in prod and refills every 10 s in the default values, so the local stack's tests can see it; what sends a mail is 3 an
+hour with a burst of 20 there, because the mail account stops after 500 mails a day), `policy-api`,
+`policy-trading`, `policy-public`, `policy-tenant-create` and `policy-sign-up` (the response header `RateLimit-Policy` of each limit in
 the form of the IETF draft on rate-limit headers: `"api";q=50;w=1` is 50 requests per 1-second window; the burst has
 no field there), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
 `?allowed_groups=platform-admin`), `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
@@ -147,6 +150,7 @@ repeat counts once in the limits and has its token checked once.
 |---|---|
 | `public` | strip-identity, hsts, headers, policy-public, rl-public, retry |
 | `static`, `web` | strip-identity, hsts, policy-public, rl-public, retry |
+| `sign-up` | strip-identity, hsts, headers, policy-sign-up, rl-sign-up, retry |
 | `user` | strip-identity, hsts, headers, policy-api, rl-api, auth-user, retry |
 | `trading` | strip-identity, hsts, headers, policy-trading, rl-trading, auth-user, retry |
 | `platform-admin` | strip-identity, hsts, headers, policy-api, rl-api, auth-platform-admin, retry |
@@ -378,7 +382,7 @@ for what the shared workflow does not check. On a push to `main`, `pipeline` wit
 
 The gateway runs in AKS since 25 December 2026, installed by Argo CD, on the host name of `PUBLIC_HOST` with a
 certificate from Let's Encrypt. After every sync the smoke test runs there: oauth2-proxy answers and refuses a request
-without a token, and plain HTTP gets the 301 to HTTPS. The cluster is off while nobody works on it, and then the address
+without a token, plain HTTP gets the 301 to HTTPS, and over HTTPS a closed route and one without its token are refused. The cluster is off while nobody works on it, and then the address
 does not answer.
 
 - **Tried there.** The NetworkPolicy keeps every Pod but Traefik's away from oauth2-proxy (28 December 2026). An update
@@ -406,13 +410,18 @@ does not answer.
   replaced; an old oauth2-proxy answers on for 5 s. The scheduler prefers a node of its own for each of the two
   (`topologySpreadConstraints`), but does not insist: with one node both run on it, and nothing moves them apart when a
   second one joins later, until the next rollout.
-- With TLS on, the smoke test asks only whether HTTP redirects (301); it does not look behind the HTTPS listener.
+- The smoke test asks over HTTPS for a closed route (403) and for one that needs a token (401), but it cannot check the
+  certificate, and it asks for no page, since the web UI may start later than the gateway. The workflows of `deployments` ask
+  the public address for both after a start and after a release.
 - The services run in one namespace, `prod`, which holds every service of the environment; `services.namespace`
   changes it.
 - RateLimit counts per client address and per Traefik replica; `externalTrafficPolicy: Local` keeps the client
   address on AKS. Behind a proxy Traefik does not trust, the address is the proxy's. With two replicas a client can get
   up to twice a limit through, and `RateLimit-Policy` names the limit of one replica; for creating tenants, tenants
-  keeps the exact limit itself.
+  keeps the exact limit itself. Traefik also forgets an address that was quiet for the time of one refill (20 minutes for
+  `sign-up` in prod), and requests that arrive together as its first ones may each find a new count.
+- The limit of `sign-up` keeps one address from using up the day's mails in a minute; it would now need hours. Many
+  addresses at once still can. Against them only a captcha helps, which the sign-up form of `identity` is prepared for.
 - After a machine dies, Kubernetes keeps its Pods in the list of addresses for up to a minute. Traefik then waits half a
   second for a connection and tries again, five times in all, so the longest wait is 2.5 s. With one of two Pods dead,
   about 3 of 100 requests still fail in that minute, since the load balancer takes turns over all requests and a repeat

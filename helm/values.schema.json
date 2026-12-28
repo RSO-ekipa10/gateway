@@ -149,7 +149,8 @@
         "api",
         "trading",
         "public",
-        "tenant-create"
+        "tenant-create",
+        "sign-up"
       ],
       "properties": {
         "api": {
@@ -162,6 +163,9 @@
           "$ref": "#/definitions/limit"
         },
         "tenant-create": {
+          "$ref": "#/definitions/limit"
+        },
+        "sign-up": {
           "$ref": "#/definitions/limit"
         }
       }
@@ -316,6 +320,17 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "identityPodLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "identityPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
         }
       }
     },
@@ -333,7 +348,8 @@
         },
         "traefikAddress": {
           "type": "string",
-          "minLength": 1
+          "description": "Traefik's Service, without a port",
+          "pattern": "^[a-z0-9.-]+$"
         }
       }
     }
@@ -395,6 +411,7 @@
                   "trading",
                   "platform-admin",
                   "tenant-create",
+                  "sign-up",
                   "deny"
                 ]
               },

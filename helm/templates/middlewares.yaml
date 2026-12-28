@@ -44,6 +44,7 @@ turns over all requests, so the next try can meet the dead Pod again; of two Pod
   "public" (list "strip-identity" "hsts" "headers" "policy-public" "rl-public" "retry")
   "static" (list "strip-identity" "hsts" "policy-public" "rl-public" "retry")
   "web" (list "strip-identity" "hsts" "policy-public" "rl-public" "retry")
+  "sign-up" (list "strip-identity" "hsts" "headers" "policy-sign-up" "rl-sign-up" "retry")
   "user" (list "strip-identity" "hsts" "headers" "policy-api" "rl-api" "auth-user" "retry")
   "trading" (list "strip-identity" "hsts" "headers" "policy-trading" "rl-trading" "auth-user" "retry")
   "platform-admin" (list "strip-identity" "hsts" "headers" "policy-api" "rl-api" "auth-platform-admin" "retry")
