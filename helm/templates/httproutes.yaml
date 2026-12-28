@@ -35,6 +35,12 @@ spec:
           {{- with $match.method }}
           method: {{ . }}
           {{- end }}
+          {{- with $match.query }}
+          queryParams:
+            {{- range $parameter, $value := . }}
+            - { type: Exact, name: {{ $parameter | quote }}, value: {{ $value | quote }} }
+            {{- end }}
+          {{- end }}
         {{- end }}
       filters:
         - type: ExtensionRef

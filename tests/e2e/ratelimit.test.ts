@@ -96,13 +96,13 @@ describe("rate limits", () => {
 
   it("let no script use up the day's mails: each form that sends one is cut short, and signing in goes on", async () => {
     for (const [method, path] of [
-      ["POST", "registration"],
-      ["POST", "registration/"],
-      ["GET", "required-action"],
-      ["POST", "reset-credentials"],
+      ["POST", "registration?"],
+      ["POST", "registration/?"],
+      ["GET", "required-action?execution=VERIFY_EMAIL&"],
+      ["POST", "reset-credentials?"],
     ] as const) {
       const replies = await Promise.all(
-        Array.from({ length: 60 }, (_, n) => send({ method, path: `/realms/chance/login-actions/${path}?session_code=${n}`, unpaced: true })),
+        Array.from({ length: 60 }, (_, n) => send({ method, path: `/realms/chance/login-actions/${path}session_code=${n}`, unpaced: true })),
       );
       const served = replies.filter((reply) => reply.status === 200 && reply.backend === "identity");
       expect(served.length, path).toBeGreaterThanOrEqual(8);
@@ -111,8 +111,11 @@ describe("rate limits", () => {
       expect(replies.filter((reply) => reply.status === 429)).toHaveLength(60 - served.length);
       await sleep(3000);
     }
-    const signingIn = await Promise.all(Array.from({ length: 30 }, () => send({ method: "POST", path: "/realms/chance/login-actions/authenticate", unpaced: true })));
-    expect(signingIn.every((reply) => reply.status === 200)).toBe(true);
+    // Nor does it stop anybody halfway: the password is chosen after the mail, at the same path as its page.
+    for (const path of ["authenticate", "required-action?execution=UPDATE_PASSWORD"]) {
+      const replies = await Promise.all(Array.from({ length: 25 }, () => send({ method: "POST", path: `/realms/chance/login-actions/${path}`, unpaced: true })));
+      expect(replies.every((reply) => reply.status === 200), path).toBe(true);
+    }
   }, 30_000);
 
   it("know no other spelling of these forms", async () => {
@@ -125,6 +128,10 @@ describe("rate limits", () => {
       const reply = await send({ method: "POST", path: `/realms/chance/${path}` });
       // Cleaned before the routes are asked, or not this service at all.
       if (reply.backend === "identity") expect(reply.headers["ratelimit-policy"], path).toBe(POLICY["sign-up"]);
+    }
+    for (const query of ["execution=UPDATE_PASSWORD&execution=VERIFY_EMAIL", "execution=VERIFY%5FEMAIL", "a;b&%65xecution=VERIFY_EMAIL"]) {
+      const reply = await send({ method: "POST", path: `/realms/chance/login-actions/required-action?${query}` });
+      expect(reply.headers["ratelimit-policy"], query).toBe(POLICY["sign-up"]);
     }
   });
 

@@ -151,8 +151,8 @@ http:
       service: identity
     identity-sign-up-required-action:
       entryPoints: [web]
-      rule: 'Host("chance.example") && (Path("/realms/chance/login-actions/required-action") || PathPrefix("/realms/chance/login-actions/required-action/"))'
-      priority: 14417
+      rule: 'Host("chance.example") && (Path("/realms/chance/login-actions/required-action") || PathPrefix("/realms/chance/login-actions/required-action/")) && Query("execution","VERIFY_EMAIL")'
+      priority: 14427
       middlewares: [gateway-sign-up]
       service: identity
     identity-sign-up-reset-credentials:
