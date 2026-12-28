@@ -154,15 +154,16 @@ routes:
   identity:
     backend: identity
     rules:
-      # The three forms that make Keycloak send a mail: signing up, the page that asks to confirm the address, and the
-      # forgotten password. The mail account may send 500 a day. A script could use them up in a minute, and then nobody
-      # could sign up. A GET of the first and the last only shows the form. Of the second only VERIFY_EMAIL counts, once for
-      # each sign-up: the password is chosen at the same path, and nobody must be stopped halfway. Keycloak sends no mail for
-      # any other spelling of the parameter (tried on 26.8.4).
+      # The four forms that make Keycloak send a mail: signing up, the page that asks to confirm the address, a new address
+      # for an account, and the forgotten password. The mail account may send 500 a day. A script could use them up in a
+      # minute, and then nobody could sign up. A GET of the forms only shows them. The page to confirm sends one mail for each
+      # sign-up, also when it is asked for without the parameter, so what holds a script back is the form before it. The
+      # password is chosen at the same path as these two, and nobody must be stopped halfway (tried on 26.8.4).
       - class: sign-up
         matches:
           - { path: /realms/chance/login-actions/registration, method: POST }
           - { path: /realms/chance/login-actions/required-action, query: { execution: VERIFY_EMAIL } }
+          - { path: /realms/chance/login-actions/required-action, method: POST, query: { execution: UPDATE_EMAIL } }
           - { path: /realms/chance/login-actions/reset-credentials, method: POST }
       # What a browser needs for the login and registration pages of the realm chance.
       - class: public

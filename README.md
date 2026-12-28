@@ -114,6 +114,7 @@ one wins (an exact path, then the longer prefix or expression, then a match with
 | `/checkout/...` | any | payment-provider | `public` | the mock provider's payment pages |
 | `/realms/chance/login-actions/registration`, `.../reset-credentials` | `POST` | identity | `sign-up` | signing up and a forgotten password: no token, under the rate limit `rl-sign-up`, since each may send a mail |
 | `/realms/chance/login-actions/required-action` with `?execution=VERIFY_EMAIL` | any | identity | `sign-up` | the page that asks to confirm the mail address, which sends the mail; choosing the password, at the same path, is `public` |
+| the same path with `?execution=UPDATE_EMAIL` | `POST` | identity | `sign-up` | a new mail address for an account: the mail goes to whatever was typed in |
 | `/realms/chance/...` | any | identity | `public` | login, registration and token endpoints for browsers |
 | `/resources/...` | any | identity | `static` | the login pages' static files |
 | `/v1/internal/...`, `/admin/...`, `/realms/master/...`, and a path below `/realms/chance` with a semicolon | any | (none) | `deny` | nobody: always 403 |

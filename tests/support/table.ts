@@ -87,6 +87,8 @@ export const routeCases: RouteCase[] = [
   { label: "the page that asks to confirm the address", method: "GET", path: "/realms/chance/login-actions/required-action?execution=VERIFY_EMAIL&tab_id=x", cls: "sign-up", backend: "identity" },
   { label: "the page to choose a password", method: "GET", path: "/realms/chance/login-actions/required-action?execution=UPDATE_PASSWORD&tab_id=x", cls: "public", backend: "identity" },
   { label: "choosing a password", method: "POST", path: "/realms/chance/login-actions/required-action?execution=UPDATE_PASSWORD&tab_id=x", cls: "public", backend: "identity" },
+  { label: "the form for a new mail address", method: "GET", path: "/realms/chance/login-actions/required-action?execution=UPDATE_EMAIL&tab_id=x", cls: "public", backend: "identity" },
+  { label: "a new mail address", method: "POST", path: "/realms/chance/login-actions/required-action?execution=UPDATE_EMAIL&tab_id=x", cls: "sign-up", backend: "identity" },
   { label: "a forgotten password", method: "POST", path: "/realms/chance/login-actions/reset-credentials", cls: "sign-up", backend: "identity" },
   { label: "signing in", method: "POST", path: "/realms/chance/login-actions/authenticate", cls: "public", backend: "identity" },
   { label: "a login page style", method: "GET", path: "/resources/v1/login/keycloak/css/login.css", cls: "static", backend: "identity" },

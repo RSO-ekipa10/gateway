@@ -155,6 +155,12 @@ http:
       priority: 14427
       middlewares: [gateway-sign-up]
       service: identity
+    identity-sign-up-update-email:
+      entryPoints: [web]
+      rule: 'Host("chance.example") && (Path("/realms/chance/login-actions/required-action") || PathPrefix("/realms/chance/login-actions/required-action/")) && Method("POST") && Query("execution","UPDATE_EMAIL")'
+      priority: 15427
+      middlewares: [gateway-sign-up]
+      service: identity
     identity-sign-up-reset-credentials:
       entryPoints: [web]
       rule: 'Host("chance.example") && (Path("/realms/chance/login-actions/reset-credentials") || PathPrefix("/realms/chance/login-actions/reset-credentials/")) && Method("POST")'

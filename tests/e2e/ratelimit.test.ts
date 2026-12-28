@@ -99,6 +99,7 @@ describe("rate limits", () => {
       ["POST", "registration?"],
       ["POST", "registration/?"],
       ["GET", "required-action?execution=VERIFY_EMAIL&"],
+      ["POST", "required-action?execution=UPDATE_EMAIL&"],
       ["POST", "reset-credentials?"],
     ] as const) {
       const replies = await Promise.all(
@@ -129,7 +130,7 @@ describe("rate limits", () => {
       // Cleaned before the routes are asked, or not this service at all.
       if (reply.backend === "identity") expect(reply.headers["ratelimit-policy"], path).toBe(POLICY["sign-up"]);
     }
-    for (const query of ["execution=UPDATE_PASSWORD&execution=VERIFY_EMAIL", "execution=VERIFY%5FEMAIL", "a;b&%65xecution=VERIFY_EMAIL"]) {
+    for (const query of ["execution=UPDATE_PASSWORD&execution=VERIFY_EMAIL", "execution=VERIFY%5FEMAIL", "a;b&%65xecution=VERIFY_EMAIL", "execution=UPDATE%5FEMAIL", "execution=UPDATE_PASSWORD&execution=UPDATE_EMAIL"]) {
       const reply = await send({ method: "POST", path: `/realms/chance/login-actions/required-action?${query}` });
       expect(reply.headers["ratelimit-policy"], query).toBe(POLICY["sign-up"]);
     }
