@@ -56,6 +56,14 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      # A machine each when there are two. Only a wish: on one machine both Pods still start.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "gateway.authSelectorLabels" . | nindent 14 }}
       {{- /* The secrets as files, never in the environment (ADR-064); the ConfigMap names the paths. Not optional, as
              the secretRef was not: without the Secret the Pod waits instead of starting without its secrets. */}}
       volumes:

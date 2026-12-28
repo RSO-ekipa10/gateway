@@ -31,6 +31,14 @@ updateStrategy:
   rollingUpdate:
     maxSurge: 0
     maxUnavailable: 1
+# A machine each when there are two, so that the loss of one leaves a way in. Only a wish: on one machine both still start.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
 
 # Small node: Traefik and oauth2-proxy together take about 100 to 150 MiB.
 resources:

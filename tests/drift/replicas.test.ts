@@ -10,6 +10,11 @@ const authDeployment = (docs: Doc[]): Doc | undefined =>
   docs.find((doc) => doc["kind"] === "Deployment" && doc["metadata"]["name"] === "gateway-oauth2-proxy");
 const budgets = (docs: Doc[]): Doc[] => docs.filter((doc) => doc["kind"] === "PodDisruptionBudget");
 
+/** One Pod to a machine when there are two machines, both on one when there is one. */
+const spread = (labels: Record<string, string>): Doc[] => [
+  { maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway", labelSelector: { matchLabels: labels } },
+];
+
 describe("oauth2-proxy", () => {
   it("runs two replicas in prod, rolls out without a surge and keeps one through a drain", () => {
     const docs = render(["-f", "helm/values-prod.yaml"]);
@@ -32,6 +37,11 @@ describe("oauth2-proxy", () => {
     for (const [key, value] of Object.entries(selector)) expect(podLabels[key], key).toBe(value);
   });
 
+  it("prefers a machine for each of the two, by the labels of its own Pods", () => {
+    const deployment = authDeployment(render(["-f", "helm/values-prod.yaml"]));
+    expect(deployment?.["spec"]["template"]["spec"]["topologySpreadConstraints"]).toEqual(spread(deployment?.["spec"]["selector"]["matchLabels"]));
+  });
+
   it.each([
     ["default values", []],
     ["values-dev.yaml", ["-f", "helm/values-dev.yaml"]],
@@ -50,6 +60,10 @@ describe("Traefik (its chart values, installed in prod only)", () => {
     expect(values["deployment"]["replicas"]).toBe(2);
     expect(values["podDisruptionBudget"]).toEqual({ enabled: true, minAvailable: 1 });
     expect(values["updateStrategy"]).toEqual({ type: "RollingUpdate", rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } });
+  });
+
+  it("prefers a machine for each of the two", () => {
+    expect(readYaml("helm/traefik-values.yaml")["topologySpreadConstraints"]).toEqual(spread({ "app.kubernetes.io/name": "traefik" }));
   });
 
   it("gives the load balancer time to leave an old Pod and to find the new one", () => {

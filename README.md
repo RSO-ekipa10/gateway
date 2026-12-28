@@ -399,8 +399,9 @@ does not answer.
   rolling updates with `maxSurge: 0`, `maxUnavailable: 1`: a rollout takes one Pod down before it starts the next, so
   it never needs room for a third on the small node, and a drain waits until the other Pod is ready. An old Traefik
   answers on for 20 s, until the load balancer has left its node, and a new one stands for 15 s before the next is
-  replaced; an old oauth2-proxy answers on for 5 s. Nothing spreads the two over the nodes, so both can sit on the same
-  one: they protect against the loss of a Pod and against rollouts, not surely against the loss of a node.
+  replaced; an old oauth2-proxy answers on for 5 s. The scheduler prefers a node of its own for each of the two
+  (`topologySpreadConstraints`), but does not insist: with one node both run on it, and nothing moves them apart when a
+  second one joins later, until the next rollout.
 - With TLS on, the smoke test asks only whether HTTP redirects (301); it does not look behind the HTTPS listener.
 - The services run in one namespace, `prod`, which holds every service of the environment; `services.namespace`
   changes it.
