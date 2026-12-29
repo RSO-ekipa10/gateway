@@ -82,9 +82,11 @@ describe("rate limits", () => {
     const anonymous = await Promise.all(Array.from({ length: 10 }, () => send({ method: "POST", path: "/v1/tenants", unpaced: true })));
     expect(anonymous.every((reply) => reply.status === 401)).toBe(true);
 
+    // One alone first: of requests that arrive together as the first ones, each may find a new count.
+    await send({ method: "POST", path: "/v1/tenants", token, unpaced: true });
     const replies = await Promise.all(Array.from({ length: 12 }, () => send({ method: "POST", path: "/v1/tenants", token, unpaced: true })));
     const limited = replies.filter((reply) => reply.status === 429);
-    expect(replies.filter((reply) => reply.status === 200 && reply.backend === "tenants").length).toBeGreaterThanOrEqual(4);
+    expect(replies.filter((reply) => reply.status === 200 && reply.backend === "tenants").length).toBeGreaterThanOrEqual(3);
     expect(limited.length).toBeGreaterThanOrEqual(6);
     for (const reply of limited) {
       expect(reply.backend).toBeNull();
@@ -102,13 +104,14 @@ describe("rate limits", () => {
       ["POST", "required-action?execution=UPDATE_EMAIL&"],
       ["POST", "reset-credentials?"],
     ] as const) {
+      // As above, one alone first.
+      await send({ method, path: `/realms/chance/login-actions/${path}session_code=first`, unpaced: true });
       const replies = await Promise.all(
         Array.from({ length: 60 }, (_, n) => send({ method, path: `/realms/chance/login-actions/${path}session_code=${n}`, unpaced: true })),
       );
       const served = replies.filter((reply) => reply.status === 200 && reply.backend === "identity");
-      expect(served.length, path).toBeGreaterThanOrEqual(8);
-      // More than the burst of 10: requests that arrive together as the first ones may each find a new count.
-      expect(served.length, path).toBeLessThanOrEqual(35);
+      expect(served.length, path).toBeGreaterThanOrEqual(7);
+      expect(served.length, path).toBeLessThanOrEqual(15);
       expect(replies.filter((reply) => reply.status === 429)).toHaveLength(60 - served.length);
       await sleep(3000);
     }
