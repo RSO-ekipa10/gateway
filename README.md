@@ -234,7 +234,7 @@ published again stops its run. Argo CD, which installs them, looks at the versio
 | Helm | v4.3.1, locally and in the pipeline |
 | kubeconform | v0.8.0 (in the pipeline its image `ghcr.io/yannh/kubeconform`, pinned by digest), Kubernetes schemas 1.35.0, the CRD schemas of github.com/datreeio/CRDs-catalog at commit `89c736bd` |
 | actionlint | 1.7.12, image pinned by digest |
-| Pipeline actions | pinned by commit SHA, with the version beside it; Dependabot moves both |
+| Pipeline actions | pinned by commit SHA, with the version beside it; moved by hand |
 
 Sizes: two replicas each in prod (Traefik in `traefik-values.yaml`, oauth2-proxy in `values-prod.yaml`; one
 oauth2-proxy replica by default, at most two by the schema); per Pod, Traefik requests 50m and 64Mi, limit 128Mi, and
