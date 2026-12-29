@@ -138,20 +138,22 @@ hour with a burst of 20 there, because the mail account stops after 500 mails a 
 the form of the IETF draft on rate-limit headers: `"api";q=50;w=1` is 50 requests per 1-second window; the burst has
 no field there), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
 `?allowed_groups=platform-admin`), `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
-so it answers 403 to everyone), and `retry` (another try, five in all, for a request that could not connect to its Pod).
+so it answers 403 to everyone), `whole-body` (Traefik waits until the whole body has come, at most 64 KiB, before it asks the service; more is a 413), and `retry` (another try, five in all, for a request that could not connect to its Pod).
 
 Each class is one chain, in this order: `strip-identity` first on every chain, so no service ever gets an identity
 header from a client (the gateway sets none itself), nor a trace to go on with: a stranger could choose its id, or with
 its sampled flag that the services record nothing; then the response headers where the chain has them and the
 policy of the class's own limit, so the 401, 403 and 429 answers of the later entries carry them too. A chain names
 one policy only: a headers Middleware further out would overwrite the header of one further in. `retry` comes last, so a
-repeat counts once in the limits and has its token checked once.
+repeat counts once in the limits and has its token checked once. `whole-body` is on the routes that need no token:
+Keycloak gives a request one of its ten threads before the body has come, so ten that send a byte a second, far inside every
+limit, would let nobody sign in. Traefik ends such a request after a minute.
 
 | Class | Chain |
 |---|---|
-| `public` | strip-identity, hsts, headers, policy-public, rl-public, retry |
+| `public` | strip-identity, hsts, headers, policy-public, rl-public, whole-body, retry |
 | `static`, `web` | strip-identity, hsts, policy-public, rl-public, retry |
-| `sign-up` | strip-identity, hsts, headers, policy-sign-up, rl-sign-up, retry |
+| `sign-up` | strip-identity, hsts, headers, policy-sign-up, rl-sign-up, whole-body, retry |
 | `user` | strip-identity, hsts, headers, policy-api, rl-api, auth-user, retry |
 | `trading` | strip-identity, hsts, headers, policy-trading, rl-trading, auth-user, retry |
 | `platform-admin` | strip-identity, hsts, headers, policy-api, rl-api, auth-platform-admin, retry |
