@@ -408,8 +408,9 @@ does not answer.
   rate limit on a shared runner address can fail a run; running it again fixes that.
 - Auth fails closed when oauth2-proxy is down, by construction: Traefik's ForwardAuth answers 5xx when it cannot reach
   its address and has no switch to let requests through, and every protected chain has an `auth-*` entry before the
-  backend (the tests prove the 401 without a token on every protected route). No test stops the oauth2-proxy container
-  and looks.
+  backend. `tests/e2e/token-check-down.test.ts` stops oauth2-proxy and asks every protected route, with a good token and
+  without one: none lets anybody through, and the public routes go on. One that hangs holds a request for 30 s before it
+  fails; in the cluster its probes take it out of the Service.
 - Two replicas of Traefik and of oauth2-proxy in prod, each with a PodDisruptionBudget of `minAvailable: 1` and
   rolling updates with `maxSurge: 0`, `maxUnavailable: 1`: a rollout takes one Pod down before it starts the next, so
   it never needs room for a third on the small node, and a drain waits until the other Pod is ready. An old Traefik
