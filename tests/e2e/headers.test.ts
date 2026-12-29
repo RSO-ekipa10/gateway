@@ -32,6 +32,21 @@ describe("Cache-Control: private, no-store", () => {
   });
 });
 
+// The access log has the whole path of every request that reaches a route, a refused one too.
+describe("the head of a request", () => {
+  it("is refused above 16 KiB, before any route", async () => {
+    for (const long of [{ path: `/${"x".repeat(30_000)}` }, { path: "/", headers: { "x-long": "x".repeat(30_000) } }]) {
+      const reply = await send(long);
+      expect(reply.status).toBe(431);
+      expect(reply.backend).toBeNull();
+    }
+  });
+
+  it("has room for two tokens in an address, as at the end of a session", async () => {
+    expect((await send({ path: `/realms/chance/protocol/openid-connect/logout?id_token_hint=${"x".repeat(8_000)}` })).status).toBe(200);
+  });
+});
+
 describe("X-Correlation-Id", () => {
   it.each(apiAndPublic)("reaches the service on $method $path", async (c) => {
     const id = "4c1e9a7b-0f3d-4e52-8b6a-d29f7e310c85";

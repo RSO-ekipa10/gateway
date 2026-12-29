@@ -335,12 +335,13 @@ describe("Traefik and the backends", () => {
     expect(values["api"]).toEqual({ dashboard: false });
   });
 
-  it("refuse encoded path characters and delete alias headers on every entry point, as the chart values do", () => {
+  it("refuse encoded path characters and long heads, and delete alias headers on every entry point, as the chart values do", () => {
     const ports = readYaml("helm/traefik-values.yaml")["ports"];
     const local = readYaml("local/traefik/traefik.yaml")["entryPoints"]["web"]["http"];
     expect(local).toEqual(ports["web"]["http"]);
     expect(ports["websecure"]["http"]).toEqual(ports["web"]["http"]);
     expect(local["aliasHeadersStrategy"]).toBe("delete");
+    expect(local["maxHeaderBytes"]).toBe(16_384);
     expect(Object.values(local["encodedCharacters"])).toHaveLength(7);
     expect(Object.values(local["encodedCharacters"]).every((allowed) => allowed === false)).toBe(true);
   });
