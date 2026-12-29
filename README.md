@@ -357,6 +357,9 @@ What the proof found, each fixed in the chart and kept by a test:
   entry points now refuse them with 400 (`ports.*.http` in `traefik-values.yaml`).
 - A header whose name aliases another one (`X_Auth_User` for `X-Auth-User`) was forwarded (`aliasHeadersStrategy`
   is `keep` by default); both entry points now delete it.
+- The access log holds the whole path of every request, a refused one too, and Traefik takes a megabyte of it. A few such
+  requests a second would have filled the disk of the logs. Both entry points now answer `431` above 16 KiB
+  (`maxHeaderBytes`), before any route and without a line in the log.
 
 Out of reach without a cluster: the Gateway API objects and Traefik's own translation of them (the drift tests compare
 with its formula), TLS with cert-manager and the HTTP to HTTPS redirect, the NetworkPolicy, the probes and the smoke
