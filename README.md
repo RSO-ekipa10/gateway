@@ -234,7 +234,7 @@ published again stops its run. Argo CD, which installs them, looks at the versio
 | Helm | v4.3.1, locally and in the pipeline |
 | kubeconform | v0.8.0 (in the pipeline its image `ghcr.io/yannh/kubeconform`, pinned by digest), Kubernetes schemas 1.35.0, the CRD schemas of github.com/datreeio/CRDs-catalog at commit `89c736bd` |
 | actionlint | 1.7.12, image pinned by digest |
-| Pipeline actions | pinned by commit SHA, with the version beside it; Dependabot moves both |
+| Pipeline actions | pinned by commit SHA, with the version beside it; moved by hand |
 
 Sizes: two replicas each in prod (Traefik in `traefik-values.yaml`, oauth2-proxy in `values-prod.yaml`; one
 oauth2-proxy replica by default, at most two by the schema); per Pod, Traefik requests 50m and 64Mi, limit 128Mi, and
@@ -343,6 +343,7 @@ npm run stack:down  # removes what a killed run left behind (the containers gw-e
 | `tests/e2e/headers.test.ts` | `Cache-Control: private, no-store` on API and public answers and on the 401 and 403; `X-Correlation-Id` reaches the service; a client's own `X-Forwarded-For` is not trusted, and headers whose names alias another one (`X_Auth_User`) are dropped; none of the ten identity headers (`X-Auth-Request-*`, `X-Forwarded-User` and its kin) a client sends reaches the service, on any route of the table, nor sways the gateway's decision; neither does a trace context |
 | `tests/e2e/ratelimit.test.ts` | A flood on `/v1/trading` gets 429 with the no-store header and the policy, the same flood on another API route does not, a flood of guessed share links is cut short as well, repeated tenant creations stop after the burst (only signed-in ones count), and the limit fills up again; every route class answers the `RateLimit-Policy` of its limit, the 401 too, and a blocked path none |
 | `tests/e2e/dead-pod.test.ts` | Through a third Traefik, whose markets and withdrawals have a second, broken address: a request that cannot connect is answered by the other Pod, `POST` too; of 32 at once at most 4 fail; one that a service has taken is not sent again |
+| `tests/e2e/token-check-down.test.ts` | With oauth2-proxy stopped or frozen no protected route lets anybody through, a good token included, and the public routes are served |
 | `tests/e2e/tracing.test.ts` | Through a second Traefik with the chart's traces switched on, read back from a Tempo: one trace from the gateway to the service, the token check as before, no code, query, token, cookie or user agent in a span, and what a client's `traceparent` still does |
 | `tests/e2e/idp.test.ts` | The stub serves the run's key and the discovery document at the realm's paths |
 
@@ -408,8 +409,9 @@ does not answer.
   rate limit on a shared runner address can fail a run; running it again fixes that.
 - Auth fails closed when oauth2-proxy is down, by construction: Traefik's ForwardAuth answers 5xx when it cannot reach
   its address and has no switch to let requests through, and every protected chain has an `auth-*` entry before the
-  backend (the tests prove the 401 without a token on every protected route). No test stops the oauth2-proxy container
-  and looks.
+  backend. `tests/e2e/token-check-down.test.ts` stops oauth2-proxy and asks every protected route, with a good token and
+  without one: none lets anybody through, and the public routes go on. One that hangs holds a request for 30 s before it
+  fails; in the cluster its probes take it out of the Service.
 - Two replicas of Traefik and of oauth2-proxy in prod, each with a PodDisruptionBudget of `minAvailable: 1` and
   rolling updates with `maxSurge: 0`, `maxUnavailable: 1`: a rollout takes one Pod down before it starts the next, so
   it never needs room for a third on the small node, and a drain waits until the other Pod is ready. An old Traefik
