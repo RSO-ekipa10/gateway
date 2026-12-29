@@ -136,6 +136,14 @@ services:
     depends_on:
       - idp
 
+  # The same without a way to the keys, as behind a wrong NetworkPolicy (a documentation address, no host has it): the
+  # chart's smoke test has to notice.
+  oauth2-proxy-cut-off:
+    extends: { service: gateway-oauth2-proxy }
+    container_name: gw-e2e-oauth2-proxy-cut-off
+    environment:
+      OAUTH2_PROXY_OIDC_JWKS_URL: "http://192.0.2.1:8080/realms/chance/protocol/openid-connect/certs"
+
   # Stub identity provider: static files at Keycloak's paths, the public key of the run's token key and a discovery
   # document. (The chart's oauth2-proxy skips discovery and fetches only the keys.)
   idp:

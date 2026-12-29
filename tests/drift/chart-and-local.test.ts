@@ -111,6 +111,44 @@ describe("a try at another Pod", () => {
   });
 });
 
+describe("the limits of prod", () => {
+  it("leave the day's mails and the creation of tenants to nobody's script", () => {
+    // The local stack floods the default limits only. These are per address and per Traefik replica.
+    const limitOf = (name: string): Doc => docsOf("values-prod.yaml").find((doc) => doc["kind"] === "Middleware" && doc["metadata"]["name"] === `gateway-rl-${name}`)?.["spec"]["rateLimit"];
+    expect(limitOf("sign-up")).toEqual({ average: 3, period: "60m", burst: 20 });
+    expect(limitOf("tenant-create")).toEqual({ average: 5, period: "60m", burst: 5 });
+    expect(limitOf("api")).toEqual({ average: 50, period: "1s", burst: 100 });
+    expect(limitOf("trading")).toEqual({ average: 10, period: "1s", burst: 20 });
+    expect(limitOf("public")).toEqual({ average: 20, period: "1s", burst: 60 });
+  });
+});
+
+describe("what may use the Gateway", () => {
+  it("is the chart's own routes, and only the routed Services by name", () => {
+    const docs = docsOf("values-prod.yaml");
+    const listeners: Doc[] = docs.find((doc) => doc["kind"] === "Gateway")?.["spec"]["listeners"];
+    expect(listeners.map((listener) => [listener["name"], listener["allowedRoutes"]["namespaces"]["from"]])).toEqual([
+      ["http", "Same"],
+      ["https", "Same"],
+    ]);
+    const grant = docs.find((doc) => doc["kind"] === "ReferenceGrant")?.["spec"];
+    expect(grant["from"]).toEqual([{ group: "gateway.networking.k8s.io", kind: "HTTPRoute", namespace: "gateway" }]);
+    const backends = Object.values(readYaml("helm/values.yaml")["backends"] as Record<string, { service: string }>).map(({ service }) => service);
+    expect((grant["to"] as Doc[]).map((to) => `${to["kind"]} ${to["name"]}`).sort()).toEqual(backends.map((service) => `Service ${service}`).sort());
+  });
+
+  it("serves routes on HTTPS only; plain HTTP is sent on", () => {
+    const routes = docsOf("values-prod.yaml").filter((doc) => doc["kind"] === "HTTPRoute");
+    for (const route of routes) {
+      const [parent] = route["spec"]["parentRefs"] as Doc[];
+      const redirect = (route["spec"]["rules"] as Doc[]).flatMap((rule) => (rule["filters"] as Doc[]) ?? []).find((filter) => filter["type"] === "RequestRedirect");
+      expect(parent?.["sectionName"], route["metadata"]["name"]).toBe(redirect ? "http" : "https");
+      if (redirect) expect(redirect["requestRedirect"]).toMatchObject({ scheme: "https", statusCode: 301 });
+    }
+    expect(routes.length).toBeGreaterThan(2);
+  });
+});
+
 describe("RateLimit-Policy", () => {
   const seconds = (period: string): number => {
     const [, amount, unit] = /^(\d+)(ms|s|m)$/.exec(period) ?? [];
@@ -231,6 +269,22 @@ describe("oauth2-proxy", () => {
 });
 
 describe("the NetworkPolicy of oauth2-proxy", () => {
+  it("lets in Traefik and the smoke test of this release, and nobody else", () => {
+    const policy = docsOf("values-prod.yaml").find((doc) => doc["kind"] === "NetworkPolicy")?.["spec"];
+    expect(policy["ingress"]).toEqual([
+      {
+        from: [
+          {
+            namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "gateway" } },
+            podSelector: { matchLabels: { "app.kubernetes.io/name": "traefik" } },
+          },
+          { podSelector: { matchLabels: { "app.kubernetes.io/instance": "gateway", "app.kubernetes.io/component": "smoke-test" } } },
+        ],
+        ports: [{ port: "http", protocol: "TCP" }],
+      },
+    ]);
+  });
+
   it("lets it out to the host and port of its keys, and to DNS", () => {
     const docs = docsOf("values-prod.yaml");
     const policy = docs.find((doc) => doc["kind"] === "NetworkPolicy")?.["spec"];
@@ -265,12 +319,29 @@ describe("the smoke test", () => {
 });
 
 describe("Traefik and the backends", () => {
-  it("refuse encoded path characters and delete alias headers on every entry point, as the chart values do", () => {
+  it("write no header and no query string into the access log: they hold tokens, codes and addresses", () => {
+    const { fields } = readYaml("helm/traefik-values.yaml")["accessLog"];
+    expect(fields).toEqual({ headers: { defaultMode: "drop" }, queryParameters: { defaultMode: "drop" } });
+  });
+
+  it("take the client's address from the connection, since the limits count by it", () => {
+    const values = readYaml("helm/traefik-values.yaml");
+    expect(values["service"]["spec"]["externalTrafficPolicy"]).toBe("Local");
+    for (const port of ["web", "websecure"]) {
+      expect(values["ports"][port]["forwardedHeaders"], port).toBeUndefined();
+      expect(values["ports"][port]["proxyProtocol"], port).toBeUndefined();
+    }
+    expect(JSON.stringify(values["additionalArguments"])).not.toMatch(/forwardedHeaders|proxyProtocol|api\.insecure/i);
+    expect(values["api"]).toEqual({ dashboard: false });
+  });
+
+  it("refuse encoded path characters and long heads, and delete alias headers on every entry point, as the chart values do", () => {
     const ports = readYaml("helm/traefik-values.yaml")["ports"];
     const local = readYaml("local/traefik/traefik.yaml")["entryPoints"]["web"]["http"];
     expect(local).toEqual(ports["web"]["http"]);
     expect(ports["websecure"]["http"]).toEqual(ports["web"]["http"]);
     expect(local["aliasHeadersStrategy"]).toBe("delete");
+    expect(local["maxHeaderBytes"]).toBe(16_384);
     expect(Object.values(local["encodedCharacters"])).toHaveLength(7);
     expect(Object.values(local["encodedCharacters"]).every((allowed) => allowed === false)).toBe(true);
   });
@@ -288,7 +359,7 @@ describe("Traefik and the backends", () => {
 
   it("count what was answered within a second, which the request objective is about, next to Traefik's own limits", () => {
     const limits = (readYaml("helm/traefik-values.yaml")["metrics"]["prometheus"]["buckets"] as string).split(",").map(Number);
-    expect(limits).toEqual([0.1, 0.3, 1, 1.2, 5]);
+    expect(limits).toEqual([0.05, 0.1, 0.3, 1, 1.2, 5]);
   });
 
   it("read IngressRoutes and Middlewares only from the Gateway's namespace, so none made elsewhere becomes a route", () => {

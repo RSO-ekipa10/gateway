@@ -3,7 +3,9 @@
 #   2. it refuses a request without a token with 401;
 #   3. with TLS, Traefik sends plain HTTP on to HTTPS (301);
 #   4. Traefik has the routes and their Middlewares: 403 for /v1/internal and 401 for /v1/me without a token, over HTTPS when
-#      TLS is on. No service has to run for these two.
+#      TLS is on. No service has to run for these two;
+#   5. oauth2-proxy reaches the keys of the identity provider. Cut off from them it still answers 1 and 2, and every good
+#      token waits half a minute for a 401. Left out while identity does not answer: at a start both come up at once.
 # When it fails, the version is taken back.
 apiVersion: v1
 kind: Pod
@@ -60,6 +62,19 @@ spec:
           # wget checks no certificate; the workflows of the repository deployments ask from outside and do.
           expect 403 '{{ $gateway }}/v1/internal'
           expect 401 '{{ $gateway }}/v1/me'
+          {{- /* Not signed by anybody, for a key nobody has: oauth2-proxy has to look at the keys before it can refuse it. */}}
+          {{- $header := dict "alg" "RS256" "typ" "JWT" "kid" "smoke-test" | toJson | b64enc | replace "+" "-" | replace "/" "_" | trimAll "=" }}
+          {{- $claims := dict "iss" (include "gateway.issuer" .) "aud" .Values.auth.audience "sub" "smoke-test" "exp" 4102444800 | toJson | b64enc | replace "+" "-" | replace "/" "_" | trimAll "=" }}
+          keys=$(status --header 'Host: {{ .Values.hostname }}' '{{ $gateway }}/realms/{{ .Values.auth.realm }}/protocol/openid-connect/certs')
+          if [ "$keys" = 200 ]; then
+            for attempt in 1 2 3; do
+              got=$(status --header 'Authorization: Bearer {{ $header }}.{{ $claims }}.bm9ib2R5' "$AUTH/oauth2/auth")
+              if [ "$got" = 401 ]; then exit 0; fi
+            done
+            echo 'oauth2-proxy does not get the keys of the identity provider in time'
+            exit 1
+          fi
+          echo "The identity provider answers ${keys:-nothing}: not asked whether oauth2-proxy gets its keys"
       resources:
         requests:
           cpu: 10m

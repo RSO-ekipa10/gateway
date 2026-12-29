@@ -87,8 +87,10 @@ ingressRoute:
 # Request hardening, the same on both entry points. Traefik 3.7 lets encoded slashes, backslashes, null bytes,
 # semicolons, percent signs, question marks and hashes through in the path by default, so "/v1/trading/..%2finternal"
 # reached trading as written; now such a path answers 400 before any route. A header whose name only aliases another
-# one (X_Auth_User for X-Auth-User) is deleted instead of forwarded. local/traefik/traefik.yaml repeats this, and the
-# drift tests compare the two.
+# one (X_Auth_User for X-Auth-User) is deleted instead of forwarded. The head of a request, address and headers together, may
+# have 16 KiB, what the Node services take as well, and not Traefik's megabyte: the access log holds the whole path, of
+# refused requests too, and anybody could fill the disk of the logs with it. local/traefik/traefik.yaml repeats this, and
+# the drift tests compare the two.
 ports:
   # Container ports of the entry points; the Gateway listeners use these (8000 and 8443), the Service maps 80 and 443.
   web:
@@ -104,6 +106,7 @@ ports:
         allowEncodedQuestionMark: false
         allowEncodedHash: false
       aliasHeadersStrategy: delete
+      maxHeaderBytes: 16384
   websecure:
     port: 8443
     exposedPort: 443
@@ -127,9 +130,9 @@ ports:
 metrics:
   prometheus:
     entryPoint: metrics
-    # Traefik's own buckets and 1 s: the request objective counts what was answered within a second, and a histogram knows
-    # only its own limits. After the change the older requests count as slow until they leave the alerts' windows.
-    buckets: "0.1,0.3,1,1.2,5"
+    # Traefik's own buckets, 1 s and 50 ms. A histogram knows only its own limits: the request objective counts what was
+    # answered within a second, and with 0.1 s as the lowest limit a request of 40 ms would pass for one of 95.
+    buckets: "0.05,0.1,0.3,1,1.2,5"
 
 # Traces, off until otlp.enabled is true: a span for each request, one for its token check and one for the call to the
 # service, sent with OTLP over HTTP to the store that the services' tracing.endpoint names (README "Traces", also for what

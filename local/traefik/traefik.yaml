@@ -20,6 +20,7 @@ entryPoints:
         allowEncodedQuestionMark: false
         allowEncodedHash: false
       aliasHeadersStrategy: delete
+      maxHeaderBytes: 16384
 
 # The forwarding timeouts of additionalArguments in helm/traefik-values.yaml.
 serversTransport:

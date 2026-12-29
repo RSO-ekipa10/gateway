@@ -22,7 +22,7 @@ Gateway API, JWT checks by ForwardAuth).
 | ReferenceGrant | Lets the routes in `gateway` name Services of the services' namespace, each by name | [`helm/templates/referencegrant.yaml`](helm/templates/referencegrant.yaml) |
 | NetworkPolicy | On in the prod values: admits only Traefik to oauth2-proxy, which itself reaches only the identity provider and DNS | [`helm/templates/networkpolicy.yaml`](helm/templates/networkpolicy.yaml) |
 | PodDisruptionBudgets | `minAvailable: 1` for oauth2-proxy when it runs more than one replica (prod), and for Traefik | [`helm/templates/pdb.yaml`](helm/templates/pdb.yaml); `podDisruptionBudget` in [`helm/traefik-values.yaml`](helm/traefik-values.yaml) |
-| Smoke test | `helm test`: oauth2-proxy answers and refuses a request without a token; Traefik answers over HTTPS with its routes and their checks | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
+| Smoke test | `helm test`: oauth2-proxy answers, refuses a request without a token and reaches the keys of the identity provider; Traefik answers over HTTPS with its routes and their checks | [`helm/templates/tests/smoke-test.yaml`](helm/templates/tests/smoke-test.yaml) |
 
 ```
 browser / provider
@@ -47,7 +47,8 @@ convention. Everything is in [`helm/traefik-values.yaml`](helm/traefik-values.ya
   `web` or `websecure`, and `ports.metrics.expose.default: false` leaves it out of the LoadBalancer Service, so no
   route of the Gateway and no public address reaches it. Scrapes are kept out of the access log and of the
   entry-point request counters (`ports.metrics.observability`).
-- **One second.** `metrics.prometheus.buckets` adds a limit at 1 s to Traefik's own (0.1, 0.3, 1.2 and 5 s). The request
+- **One second.** `metrics.prometheus.buckets` adds limits at 1 s and 50 ms to Traefik's own (0.1, 0.3, 1.2 and 5 s). Most
+  requests are done within 50 ms, and without that limit a percentile could only guess below 0.1 s. The request
   objective of the platform, 99 % of the requests answered within a second, is counted from it; without it the panels and
   alerts of the objective have nothing to read.
 - **Discovery.** The Traefik chart (42.3.1, `templates/_podtemplate.tpl`) writes `prometheus.io/scrape: "true"`,
@@ -78,7 +79,7 @@ then names the trace of each request. Before that, two things have to be weighed
   picture (`traefik_*` has the times), or put a proxy in front that deletes the header. `tests/e2e/tracing.test.ts` holds
   what Traefik does now, so an update that changes it shows.
 - **Not everything can be taken out of the spans.** Traefik adds the path, the names of the query's parameters, the client's
-  address and its user agent by itself. An invite code or a payment page's id stands in a path, so every value ends after
+  address and its user agent by itself. A payment page's id stands in a path, so every value ends after
   7 characters (`OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`): `/v1/inv`, `203.0.1`. What stays: the whole address of a client
   that asks for a blocked path, in the span's error message, and Traefik's own command line, which holds no secret. No
   header is recorded.
@@ -114,6 +115,7 @@ one wins (an exact path, then the longer prefix or expression, then a match with
 | `/checkout/...` | any | payment-provider | `public` | the mock provider's payment pages |
 | `/realms/chance/login-actions/registration`, `.../reset-credentials` | `POST` | identity | `sign-up` | signing up and a forgotten password: no token, under the rate limit `rl-sign-up`, since each may send a mail |
 | `/realms/chance/login-actions/required-action` with `?execution=VERIFY_EMAIL` | any | identity | `sign-up` | the page that asks to confirm the mail address, which sends the mail; choosing the password, at the same path, is `public` |
+| the same path with `?execution=UPDATE_EMAIL` | `POST` | identity | `sign-up` | a new mail address for an account: the mail goes to whatever was typed in |
 | `/realms/chance/...` | any | identity | `public` | login, registration and token endpoints for browsers |
 | `/resources/...` | any | identity | `static` | the login pages' static files |
 | `/v1/internal/...`, `/admin/...`, `/realms/master/...`, and a path below `/realms/chance` with a semicolon | any | (none) | `deny` | nobody: always 403 |
@@ -137,20 +139,22 @@ hour with a burst of 20 there, because the mail account stops after 500 mails a 
 the form of the IETF draft on rate-limit headers: `"api";q=50;w=1` is 50 requests per 1-second window; the burst has
 no field there), `auth-user` and `auth-platform-admin` (ForwardAuth to oauth2-proxy, the second with
 `?allowed_groups=platform-admin`), `deny-all` (an `ipAllowList` that admits only a reserved documentation address,
-so it answers 403 to everyone), and `retry` (another try, five in all, for a request that could not connect to its Pod).
+so it answers 403 to everyone), `whole-body` (Traefik waits until the whole body has come, at most 64 KiB, before it asks the service; more is a 413), and `retry` (another try, five in all, for a request that could not connect to its Pod).
 
 Each class is one chain, in this order: `strip-identity` first on every chain, so no service ever gets an identity
 header from a client (the gateway sets none itself), nor a trace to go on with: a stranger could choose its id, or with
 its sampled flag that the services record nothing; then the response headers where the chain has them and the
 policy of the class's own limit, so the 401, 403 and 429 answers of the later entries carry them too. A chain names
 one policy only: a headers Middleware further out would overwrite the header of one further in. `retry` comes last, so a
-repeat counts once in the limits and has its token checked once.
+repeat counts once in the limits and has its token checked once. `whole-body` is on the routes that need no token:
+Keycloak gives a request one of its ten threads before the body has come, so ten that send a byte a second, far inside every
+limit, would let nobody sign in. Traefik ends such a request after a minute.
 
 | Class | Chain |
 |---|---|
-| `public` | strip-identity, hsts, headers, policy-public, rl-public, retry |
+| `public` | strip-identity, hsts, headers, policy-public, rl-public, whole-body, retry |
 | `static`, `web` | strip-identity, hsts, policy-public, rl-public, retry |
-| `sign-up` | strip-identity, hsts, headers, policy-sign-up, rl-sign-up, retry |
+| `sign-up` | strip-identity, hsts, headers, policy-sign-up, rl-sign-up, whole-body, retry |
 | `user` | strip-identity, hsts, headers, policy-api, rl-api, auth-user, retry |
 | `trading` | strip-identity, hsts, headers, policy-trading, rl-trading, auth-user, retry |
 | `platform-admin` | strip-identity, hsts, headers, policy-api, rl-api, auth-platform-admin, retry |
@@ -353,6 +357,9 @@ What the proof found, each fixed in the chart and kept by a test:
   entry points now refuse them with 400 (`ports.*.http` in `traefik-values.yaml`).
 - A header whose name aliases another one (`X_Auth_User` for `X-Auth-User`) was forwarded (`aliasHeadersStrategy`
   is `keep` by default); both entry points now delete it.
+- The access log holds the whole path of every request, a refused one too, and Traefik takes a megabyte of it. A few such
+  requests a second would have filled the disk of the logs. Both entry points now answer `431` above 16 KiB
+  (`maxHeaderBytes`), before any route and without a line in the log.
 
 Out of reach without a cluster: the Gateway API objects and Traefik's own translation of them (the drift tests compare
 with its formula), TLS with cert-manager and the HTTP to HTTPS redirect, the NetworkPolicy, the probes and the smoke
@@ -420,7 +427,10 @@ does not answer.
   up to twice a limit through, and `RateLimit-Policy` names the limit of one replica; for creating tenants, tenants
   keeps the exact limit itself. Traefik also forgets an address that was quiet for the time of one refill (20 minutes for
   `sign-up` in prod), and requests that arrive together as its first ones may each find a new count.
-- The limit of `sign-up` keeps one address from using up the day's mails in a minute; it would now need hours. A sign-up
+- The limit of `sign-up` keeps one address from using up the day's mails in a minute. On a quiet day it would need hours. But
+  Traefik sets up its limits anew, with the whole burst, whenever its configuration changes, and every Pod of a routed service
+  that comes or goes is such a change: a release, a restart, the autoscaling. If that is not enough, the counts have to live
+  outside Traefik (its RateLimit can keep them in Redis). The creation of tenants is not hurt, tenants counts by itself. A sign-up
   counts once at each of its two forms, so in prod 20 people behind one address can sign up at once (up to 40 with two
   replicas), and the next ones wait. Many addresses at once still get the mails. Against them only a captcha helps, which
   the sign-up form of `identity` is prepared for.
