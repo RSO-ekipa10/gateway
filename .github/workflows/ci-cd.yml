@@ -39,7 +39,7 @@ jobs:
   pipeline:
     # The caller's job id plus the called job "test" give the check "pipeline / test" the ruleset requires.
     # A push to main releases only after "chart-rules" passed, the stack tests included; a pull request runs both and
-    # shows both results; a manual run has no "chart-rules", since it releases a commit main has checked already.
+    # shows both results; a manual run on main has no "chart-rules", since it releases a commit checked there.
     needs: chart-rules
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.chart-rules.result == 'success') }}
     permissions:
@@ -76,7 +76,9 @@ jobs:
 
   chart-rules:
     # The gateway's own checks in chart-ci.yml: its jobs test and e2e give "chart-rules / test" and "chart-rules / e2e".
-    if: github.event_name != 'workflow_dispatch'
+    # Skipped only by a manual run on main. On a branch they have to run: GitHub takes a skipped required check for a
+    # passed one.
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main'
     permissions:
       contents: read
     uses: ./.github/workflows/chart-ci.yml

@@ -396,8 +396,9 @@ does not answer.
 - **Tried there.** The NetworkPolicy keeps every Pod but Traefik's away from oauth2-proxy (28 December 2026). An update
   of both with a rush of requests: none of 10,776 failed.
 - **Not tried there yet.** The repeat at another Pod while a machine is down (see the limits below).
-- **Required checks.** `main` takes pull requests only, and only with a green `pipeline / test`. `chart-rules / test` and
-  `chart-rules / e2e` are not required, so look at them before merging; a red one still stops the release.
+- **Required checks.** `main` takes pull requests only, and only with a green `pipeline / test`, `chart-rules / test` and
+  `chart-rules / e2e`. A manual run skips the last two only on `main`: GitHub takes a skipped required check for a
+  passed one.
 - **The Secret.** `gateway-env` holds the two oauth2-proxy secrets (`OAUTH2_PROXY_CLIENT_SECRET=...` and
   `OAUTH2_PROXY_COOKIE_SECRET=...`). `deployments` makes it from the organization secret `GATEWAY_ENV` and restarts
   oauth2-proxy when they change. Each value becomes its file as written, without a trailing newline; the cookie secret
